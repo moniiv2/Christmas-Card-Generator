@@ -3,180 +3,500 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CCG Generate a card!</title>
-    <!-- <link rel="stylesheet" href="flip-card.css">
-    <link rel="stylesheet" href="horizontal-card.css"> -->
-    <link rel="stylesheet" href="CCG.css">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,300..800;1,300..800&family=Pacifico&family=Raleway:ital,wght@0,100..900;1,100..900&family=Roboto+Slab:wght@100..900&display=swap" rel="stylesheet">
+    <title>Holiday Card Studio — Christmas Card Generator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=Playfair+Display:ital,wght@0,500;0,700;1,500;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="CCG.css" />
   </head>
   <body>
-    <!-- <img src="CCG images/hourglass_50dp_E8EAED_FILL0_wght400_GRAD0_opsz48.png" alt="" class="hiddden-image overlay-img js-overlay"> -->
-    <div class="opening">
-      <div class="opening-texts">
-        <h2 class="text1">Happy Holidays!</h2>
-        <h3 class="text2">
-          <i
-            >Hello and Welcome! Are you looking to create a card for your loved
-            one(s)? well, you're at the right site!&#x1F609</i
-          >
-        </h3>
-      </div>
-    </div>
-    <div style="background-color: rgb(255, 238, 218);" class="first-section">
-      <p class="text3" id="section">
-          <i
-            >Design stunning cards for this Christmas. It's easy, fun, and free.
-            Start creating your masterpiece today!</i
-          >
-      </p>
-      <div class="display-section">
-        <div class="flip-card js-card-display-section">
+    <canvas id="snow-canvas" aria-hidden="true"></canvas>
 
-          <p class="indicator">Your generated card will appear here.</p>
-          <!-- <style>
-            .card-container {
-          box-shadow: 0 9px 11px 0 rgba(0, 0, 0, 0.2);
-          transition: 0.8s;
-          background-color: transparent;
-          border: 1px solid #f1f1f1;
-          perspective: 1000px;
-        }
-      
-        .card-container:hover .card-container-inner{
-          box-shadow: 0 8px 16px 0 rgba(0, 0, 0, 0.2);
-          transform: rotateY(180deg)
-        }
-      
-        .card-container, .card-image{
-          width: 300px;
-          height: 300px;
-          border-radius: 2rem;
-        }
-      
-        .card-container-inner{
-          background-color: #f1f1f1;
-          position: relative;
-          width: 100%;
-          height: 100%;
-          border-radius: 2rem;
-          text-align: center;
-          transition: transform 1.6s;
-          transform-style: preserve-3d;
-        }
-      
-        .back-card {
-          padding: 2px 16px;
-          transform: rotateY(180deg);
-          /* background-color: #f1f1f1;
-          width: 200px;
-          height: 300px; */
-        }
-      
-        #back-card-p {
-          margin-left: 2rem;
-        }
-      
-        .front-card {
-          background-color: #bbb;
-          color: black;
-        }
-      
-      
-        .front-card, .back-card{
-          position: absolute;
-          width: 100%;
-          height: 100%;
-          border-radius: 2rem;
-        /* Safari */
-          -webkit-backface-visibility: hidden;
-          backface-visibility: hidden;
-        }
-          </style> -->
-          <!-- <div class="card-container">
-            <div class="card-container-inner">
-              <div class="front-card"><img src="CCG images/HoHoHo.jpeg" alt="HO! HO! HO!" class="card-image"></div>
-              <div class="back-card">
-                <h4 style="margin-left: 2rem;"><b>Merry Christmas, John Doe!</b></h4>
-                <p id="back-card-p">merry chirst mas mom i love you so mauch i hope you are protected still and i hope ypou kniw how mych i love you still there in love wih me in faunth i love you so so so so sos o much mommmmm and dont start the clebartion without me okay? and tell juwon i lovee him like thank you so sos ososososos much for te powerbank</p>
-                <p style="margin-left: 2rem; position: absolute; bottom: 5%">Love, </p>
+    <!-- HERO HEADER -->
+    <header class="opening" id="hero-header">
+      <div class="opening-scrim" aria-hidden="true"></div>
+      <div class="opening-card">
+        <span class="hero-badge">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6l-5 3.6 1.9-5.8L4 8.8h6.1z" />
+          </svg>
+          Holiday Card Studio
+        </span>
+        <h1 class="hero-title">
+          <span class="hero-gradient">Happy Holidays!</span>
+        </h1>
+        <p class="hero-subtitle">
+          Craft a heartfelt interactive Christmas card in seconds — choose festive artwork,
+          personalize your greeting, and deliver it straight to your loved one's inbox.
+        </p>
+        <div class="hero-actions">
+          <a href="#studio" class="btn btn-primary hero-cta">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+            Create Your Card
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <!-- RECEIVER VIEW (SHOWN WHEN OPENING ?card=... LINK) -->
+    <section id="receiver-view" class="receiver-view hidden" aria-live="polite">
+      <div class="receiver-container">
+        <div id="receiver-envelope" class="envelope-card">
+          <div class="envelope-seal" aria-hidden="true">
+            <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="16" rx="2" />
+              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+            </svg>
+          </div>
+          <p class="receiver-eyebrow">A Christmas Greeting For You</p>
+          <h2 class="receiver-heading">
+            For <span id="envelope-receiver-name">Friend</span>
+          </h2>
+          <p class="receiver-from">
+            Sent with warmth by <strong id="envelope-sender-name">Someone Special</strong>
+          </p>
+          <button type="button" id="open-envelope-btn" class="btn btn-primary btn-lg">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 12v10H4V12" />
+              <path d="M2 7h20v5H2z" />
+              <path d="M12 22V7" />
+              <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" />
+              <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+            </svg>
+            Open Your Card
+          </button>
+        </div>
+
+        <div id="receiver-revealed" class="receiver-revealed hidden">
+          <div class="display-section receiver-stage-bg">
+            <div id="receiver-card-stage" class="card-stage"></div>
+          </div>
+          <div class="receiver-actions">
+            <button type="button" id="receiver-flip-btn" class="btn btn-secondary hidden">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+              Flip Card
+            </button>
+            <button type="button" id="receiver-download-btn" class="btn btn-secondary">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              Save Card Image
+            </button>
+            <button type="button" id="create-own-card-btn" class="btn btn-primary">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
+              Send a Card Back
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MAIN CARD STUDIO -->
+    <main id="studio" class="studio-section">
+      <div class="studio-intro">
+        <span class="section-kicker">Easy, Festive &amp; Interactive</span>
+        <h2 class="section-title">Design Your Christmas Card</h2>
+        <p class="section-desc">
+          Personalize your greeting on the left and preview your interactive card in real time on the right.
+        </p>
+      </div>
+
+      <div class="studio-grid">
+        <!-- LEFT: BUILDER WIZARD -->
+        <section class="builder-card" aria-label="Card customization">
+          <nav class="stepper" aria-label="Card creation steps">
+            <button type="button" class="step-pill is-active" data-step="1">
+              <span class="step-num">1</span>
+              <span>Details</span>
+            </button>
+            <button type="button" class="step-pill" data-step="2">
+              <span class="step-num">2</span>
+              <span>Style &amp; Art</span>
+            </button>
+            <button type="button" class="step-pill" data-step="3">
+              <span class="step-num">3</span>
+              <span>Send</span>
+            </button>
+          </nav>
+
+          <!-- STEP 1: DETAILS -->
+          <div id="step-1" class="wizard-step">
+            <div class="form-row-2">
+              <div class="field-group">
+                <label for="sender-name" class="field-label">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+                    <circle cx="12" cy="7" r="4" />
+                  </svg>
+                  Your Name
+                </label>
+                <input
+                  type="text"
+                  id="sender-name"
+                  class="text-input"
+                  placeholder="e.g. Monisola"
+                  maxlength="40"
+                />
+              </div>
+
+              <div class="field-group">
+                <label for="receiver-name" class="field-label">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                  </svg>
+                  Receiver's Name
+                </label>
+                <input
+                  type="text"
+                  id="receiver-name"
+                  class="text-input"
+                  placeholder="e.g. Mom"
+                  maxlength="40"
+                />
               </div>
             </div>
-        </div> -->
-        </div>
+
+            <div class="field-group">
+              <div class="label-row">
+                <label for="card-message" class="field-label">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                  Your Message
+                </label>
+                <span id="char-count" class="char-count">0 / 260</span>
+              </div>
+              <textarea
+                id="card-message"
+                class="textarea-input"
+                rows="4"
+                maxlength="260"
+                placeholder="Write a warm Christmas wish..."
+              ></textarea>
+            </div>
+
+            <div class="presets-block">
+              <span class="presets-label">Need inspiration?</span>
+              <div id="preset-chips" class="preset-chips"></div>
+            </div>
+
+            <div class="step-actions end">
+              <button type="button" id="to-step-2" class="btn btn-primary">
+                Choose Style &amp; Art
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="12 5 19 12 12 19" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- STEP 2: STYLE & ART -->
+          <div id="step-2" class="wizard-step hidden">
+            <div class="field-group">
+              <span class="field-label">Card Format</span>
+              <div class="format-grid">
+                <button type="button" class="format-option is-selected" data-format="flip-card">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4" y="4" width="16" height="16" rx="3" />
+                    <path d="M9 12h6" />
+                  </svg>
+                  <div>
+                    <strong>3D Flip Card</strong>
+                    <small>Hover or tap to reveal message</small>
+                  </div>
+                </button>
+                <button type="button" class="format-option" data-format="horizontal-card">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="2" y="5" width="20" height="14" rx="3" />
+                    <line x1="10" y1="5" x2="10" y2="19" />
+                  </svg>
+                  <div>
+                    <strong>Horizontal Postcard</strong>
+                    <small>Classic side-by-side layout</small>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <span class="field-label">Card Color Theme</span>
+              <div id="theme-picker" class="theme-picker"></div>
+            </div>
+
+            <div class="field-group">
+              <div class="label-row">
+                <span class="field-label">Choose Artwork</span>
+                <button type="button" id="shuffle-art-btn" class="text-btn">
+                  <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="16 3 21 3 21 8" />
+                    <line x1="4" y1="20" x2="21" y2="3" />
+                    <polyline points="21 16 21 21 16 21" />
+                    <line x1="15" y1="15" x2="21" y2="21" />
+                    <line x1="4" y1="4" x2="9" y2="9" />
+                  </svg>
+                  Surprise Me
+                </button>
+              </div>
+              <div id="artwork-grid" class="artwork-grid"></div>
+            </div>
+
+            <div class="step-actions between">
+              <button type="button" id="back-to-1" class="btn btn-ghost">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="19" y1="12" x2="5" y2="12" />
+                  <polyline points="12 19 5 12 12 5" />
+                </svg>
+                Back
+              </button>
+              <button type="button" id="generate-card-btn" class="btn btn-primary">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6l-5 3.6 1.9-5.8L4 8.8h6.1z" />
+                </svg>
+                Generate Card
+              </button>
+            </div>
+          </div>
+
+          <!-- STEP 3: SHARE & SEND -->
+          <div id="step-3" class="wizard-step hidden">
+            <div class="ready-banner">
+              <div class="ready-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              </div>
+              <div>
+                <h3>Your Card Is Ready!</h3>
+                <p id="ready-summary">Prepared with love.</p>
+              </div>
+            </div>
+
+            <div class="share-stack">
+              <button type="button" id="open-email-modal-btn" class="btn btn-primary btn-block">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="4" width="20" height="16" rx="2" />
+                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+                </svg>
+                Send to Receiver's Email
+              </button>
+
+              <div class="share-row">
+                <button type="button" id="download-card-btn" class="btn btn-secondary">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  Download PNG
+                </button>
+                <button type="button" id="copy-link-btn" class="btn btn-secondary">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                  </svg>
+                  Copy Card Link
+                </button>
+              </div>
+            </div>
+
+            <div class="step-actions between">
+              <button type="button" id="back-to-2" class="btn btn-ghost">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="19" y1="12" x2="5" y2="12" />
+                  <polyline points="12 19 5 12 12 5" />
+                </svg>
+                Customize More
+              </button>
+              <button type="button" id="reset-wizard-btn" class="text-btn">
+                Start Fresh
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT: LIVE PREVIEW STAGE -->
+        <section class="stage-wrapper" aria-label="Generated card preview">
+          <div class="display-section">
+            <div class="stage-scrim" aria-hidden="true"></div>
+            <div id="card-stage" class="card-stage js-card-display-section">
+              <div class="stage-empty">
+                <div class="stage-empty-icon" aria-hidden="true">
+                  <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 12v10H4V12" />
+                    <path d="M2 7h20v5H2z" />
+                    <path d="M12 22V7" />
+                    <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" />
+                    <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+                  </svg>
+                </div>
+                <p class="indicator">Your generated Christmas card will appear here.</p>
+                <span class="indicator-sub">Fill in your names and message to begin.</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="stage-toolbar" class="stage-toolbar hidden">
+            <button type="button" id="flip-toggle-btn" class="btn btn-secondary btn-sm">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                <path d="M21 3v5h-5" />
+              </svg>
+              Flip Card
+            </button>
+            <button type="button" id="stage-shuffle-btn" class="btn btn-secondary btn-sm">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 3 21 3 21 8" />
+                <line x1="4" y1="20" x2="21" y2="3" />
+                <polyline points="21 16 21 21 16 21" />
+                <line x1="15" y1="15" x2="21" y2="21" />
+                <line x1="4" y1="4" x2="9" y2="9" />
+              </svg>
+              Shuffle Art
+            </button>
+            <button type="button" id="stage-email-btn" class="btn btn-primary btn-sm">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m22 2-7 20-4-9-9-4Z" />
+                <path d="M22 2 11 13" />
+              </svg>
+              Send Email
+            </button>
+          </div>
+        </section>
       </div>
-    </div>
+    </main>
 
-    <!-- <div class="horizontal-card">
-      <style>
-        .horizontal-card {
-    border: solid 1px black;
-    border-radius: 2rem;
-    height: 250px;
-    width: 700px;
-  }
-  .card-container2 {
-    display: grid;
-    grid-template-columns: 1fr 2fr;
-    column-gap: 1.3rem;
-    
-  }
-  .card-image2 img{
-    height: 250px;
-    width: 250px;
-    border-radius: 2rem 0 0 2rem;
-  }
-  
-      </style>
-      <div class="card-container2">
-        <div class="card-image2">
-          <img src="CCG images/christmas elk.jpeg" alt="cute christmas elk">
+    <!-- FOOTER -->
+    <footer class="site-footer">
+      <div class="footer-content">
+        <img
+          src="CCG images/bottom_image1-removebg-preview.png"
+          alt=""
+          class="footer-tree"
+          aria-hidden="true"
+        />
+        <div class="footer-center">
+          <p class="footer-title">Christmas Card Generator</p>
+          <p class="footer-sub">Spread joy, warmth, and holiday cheer with a custom card.</p>
+          <button type="button" id="reset-all-btn" class="refresh-link">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+            Reset &amp; Create Another Card
+          </button>
         </div>
-        <div class="card-details2">
-          <h4><b>Merry Christmas, John Doe!</b></h4>
-          <p>merry chirst mas mom i love you so mauch i hope you are protected still and i hope ypou kniw how mych i love you still</p>
-          <p style="margin-bottom: 8px;">Love, </p>
-        </div>
-      </div>
-    </div>
-   -->
-
-
-    <footer class="second section">
-      <div class="footer-section">
-        <div class="img1">
-          <img src="CCG images/bottom_image1-removebg-preview.png" alt="">
-        </div>
-        <div class="ccg-buttons">
-          <span class="js-phase1 phase1"><button class="phase1-btn">Get started!</button></span>
-          <span class="phase1 js-phase2">
-            <p class="user-input prompt-texts">please input your name and the receiver's name</p>
-            <p><input type="text" class="js-input1 my-name" placeholder="Your name..."></p>
-            <p><input type="text" class="js-input2 receivers-name" placeholder="Receivers name..."></p>
-            <p><input cols="50" rows="5" type="text" class="js-input3 message" placeholder="type your message..."></p>
-            <button class="phase2-btn">Next</button>
-          </span>
-          <span class="phase1 js-phase3">
-            <p class="prompt-texts">
-              Do you want a <button class="phase-3a-btn">flip-card</button> or a <button class="phase-3b-btn">horizontal-card</button> ?
-            </p>
-          </span>
-          <span class="phase1 js-phase4">
-            <p class="prompt-texts">Alright, you're ready to go!</p>
-            <button class="phase4-btn">Generate</button></span>
-        </div>
-        <div class="img2">
-          <img src="CCG images/bottom_image1-removebg-preview.png" alt="">
-        </div>
+        <img
+          src="CCG images/bottom_image1-removebg-preview.png"
+          alt=""
+          class="footer-tree"
+          aria-hidden="true"
+        />
       </div>
     </footer>
 
-    <a href="" class="refresh-link" style="display: flex; justify-self: center; align-self: flex-end; font-family: Pacifico, cursive; font-weight: 400; font-style: normal;">
-      click me to refresh!
-    </a>
+    <!-- SEND EMAIL MODAL -->
+    <div id="email-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="email-modal-title">
+      <div class="modal-panel">
+        <div class="modal-header">
+          <div>
+            <h3 id="email-modal-title">Send Your Christmas Card</h3>
+            <p class="modal-subtitle">Deliver this card directly to your receiver's email.</p>
+          </div>
+          <button type="button" id="close-email-modal" class="icon-close-btn" aria-label="Close email dialog">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
 
+        <div id="delivery-status-banner" class="delivery-banner">
+          Checking email delivery status...
+        </div>
 
-  <script src="CCG.js" type="module"></script>
+        <form id="send-email-form" class="modal-form">
+          <div class="field-group">
+            <label for="email-to" class="field-label">Receiver's Email *</label>
+            <input
+              type="email"
+              id="email-to"
+              class="text-input"
+              placeholder="friend@example.com"
+              required
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="email-reply-to" class="field-label">Your Email (Optional Reply-To)</label>
+            <input
+              type="email"
+              id="email-reply-to"
+              class="text-input"
+              placeholder="you@example.com"
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="email-subject" class="field-label">Email Subject</label>
+            <input
+              type="text"
+              id="email-subject"
+              class="text-input"
+              placeholder="Merry Christmas!"
+            />
+          </div>
+
+          <details id="emailjs-drawer" class="emailjs-drawer">
+            <summary>Static Hosting? Optional EmailJS Configuration</summary>
+            <p class="drawer-hint">
+              If running without the local Node server (e.g. GitHub Pages or Live Server), paste your
+              EmailJS credentials below to send directly from the browser.
+            </p>
+            <div class="drawer-fields">
+              <input type="text" id="emailjs-service" class="text-input" placeholder="EmailJS Service ID" />
+              <input type="text" id="emailjs-template" class="text-input" placeholder="EmailJS Template ID" />
+              <input type="text" id="emailjs-public-key" class="text-input" placeholder="EmailJS Public Key" />
+              <button type="button" id="save-emailjs-btn" class="btn btn-secondary btn-sm">
+                Save EmailJS Keys
+              </button>
+            </div>
+          </details>
+
+          <div id="email-feedback" class="email-feedback hidden" aria-live="polite"></div>
+
+          <div class="modal-actions">
+            <button type="button" id="mailto-fallback-btn" class="btn btn-secondary">
+              Open in Mail App
+            </button>
+            <button type="submit" id="send-email-submit" class="btn btn-primary">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m22 2-7 20-4-9-9-4Z" />
+                <path d="M22 2 11 13" />
+              </svg>
+              Send Card
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script src="CCG.js" type="module"></script>
   </body>
 </html>
