@@ -40,6 +40,10 @@
             </svg>
             Create Your Card
           </a>
+          <div class="auth-control" aria-live="polite">
+            <button type="button" id="auth-button" class="btn btn-ghost hero-auth-btn">Checking sign-in…</button>
+            <span id="auth-status" class="auth-status" data-state="loading">Checking sign-in status…</span>
+          </div>
         </div>
       </div>
     </header>
@@ -190,8 +194,12 @@
             </div>
 
             <div class="presets-block">
-              <span class="presets-label">Need inspiration?</span>
+              <div class="presets-heading">
+                <span class="presets-label">Need inspiration?</span>
+                <button type="button" id="ai-generate-btn" class="text-btn">Generate with AI</button>
+              </div>
               <div id="preset-chips" class="preset-chips"></div>
+              <div id="ai-feedback" class="ai-feedback" aria-live="polite"></div>
             </div>
 
             <div class="step-actions end">
@@ -497,6 +505,6 @@
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-    <script src="CCG.js" type="module"></script>
+    <script src="/CCG.ts" type="module"></script>
   </body>
 </html>

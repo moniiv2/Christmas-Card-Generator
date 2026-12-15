@@ -2,12 +2,32 @@ import {
   cardDesigns,
   cardDesignMeta,
   cardThemes,
-  messagePresets
-} from "./card-designs.js";
+  messagePresets,
+  type ThemeId
+} from "./card-designs";
+import { getAuthServiceState, signInWithGoogle, signOutUser, subscribeToAuthState } from "./src/auth";
+import { generateCardMessage } from "./src/gemini-client";
+
+type CardType = "flip-card" | "horizontal-card";
+interface CardState { senderName: string; receiverName: string; message: string; cardType: CardType; theme: ThemeId; imageIndex: number; hasGenerated: boolean; }
+interface EmailJsConfig { serviceId: string; templateId: string; publicKey: string; }
+interface EmailPayload { toEmail: string; replyTo: string; subject: string; senderName: string; receiverName: string; message: string; cardType: CardType; theme: ThemeId; imagePath: string; shareUrl: string; }
+interface BackendHealth { ok: boolean; smtpConfigured?: boolean; [key: string]: unknown; }
+interface ApiResult { ok?: boolean; error?: string; previewUrl?: string; }
+interface DecodedCard extends Omit<CardState, "hasGenerated"> {}
+type Toast = ((text: string) => void) & { timer?: ReturnType<typeof setTimeout> };
+
+function requiredElement<T extends HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`Missing required element: ${id}`);
+  return element as T;
+}
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null; }
+function isThemeId(value: unknown): value is ThemeId { return value === "classic" || value === "emerald" || value === "frost"; }
 
 const EMAILJS_STORAGE_KEY = "ccg_emailjs_config";
 
-const state = {
+const state: CardState = {
   senderName: "",
   receiverName: "",
   message: "",
@@ -17,12 +37,12 @@ const state = {
   hasGenerated: false
 };
 
-let activeApiBase = null; // "" for same-origin, "http://localhost:3000" if cross-origin, or null
-let backendHealth = null;
+let activeApiBase: string | null = null; // "" for same-origin, "http://localhost:3000" if cross-origin, or null
+let backendHealth: BackendHealth | null = null;
 
 /* ---------------- Utilities ---------------- */
 
-function escapeHtml(value) {
+function escapeHtml(value: unknown): string {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -31,18 +51,18 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
-function showToast(text) {
+const showToast: Toast = (text: string): void => {
   const toast = document.getElementById("toast");
   if (!toast) return;
   toast.textContent = text;
   toast.classList.remove("hidden");
-  clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => {
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => {
     toast.classList.add("hidden");
   }, 2800);
-}
+};
 
-function encodeCardPayload(data) {
+function encodeCardPayload(data: CardState): string {
   const compact = {
     s: data.senderName,
     r: data.receiverName,
@@ -59,7 +79,7 @@ function encodeCardPayload(data) {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function decodeCardPayload(token) {
+function decodeCardPayload(token: string): DecodedCard | null {
   try {
     const padded = token.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((token.length + 3) % 4);
     const binary = atob(padded);
@@ -67,15 +87,16 @@ function decodeCardPayload(token) {
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    const parsed = JSON.parse(new TextDecoder().decode(bytes));
-    if (!parsed || !parsed.s || !parsed.r || !parsed.m) return null;
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (!isRecord(parsed) || typeof parsed.s !== "string" || typeof parsed.r !== "string" || typeof parsed.m !== "string") return null;
     const idx = Number(parsed.i);
+    const parsedTheme = parsed.t;
     return {
       senderName: String(parsed.s).slice(0, 60),
       receiverName: String(parsed.r).slice(0, 60),
       message: String(parsed.m).slice(0, 400),
       cardType: parsed.f === "horizontal-card" ? "horizontal-card" : "flip-card",
-      theme: cardThemes[parsed.t] ? parsed.t : "classic",
+      theme: isThemeId(parsedTheme) ? parsedTheme : "classic",
       imageIndex: Number.isInteger(idx) && idx >= 0 && idx < cardDesigns.length ? idx : 0
     };
   } catch {
@@ -83,7 +104,7 @@ function decodeCardPayload(token) {
   }
 }
 
-function buildShareUrl(data) {
+function buildShareUrl(data: CardState): string {
   const url = new URL(window.location.href);
   url.search = "";
   url.hash = "";
@@ -91,13 +112,13 @@ function buildShareUrl(data) {
   return url.toString();
 }
 
-function getCardImageSrc(index) {
-  return cardDesigns[index] || cardDesigns[0];
+function getCardImageSrc(index: number): string {
+  return cardDesigns[index] ?? cardDesigns[0] ?? "";
 }
 
 /* ---------------- Card Rendering ---------------- */
 
-function renderCardHtml(data) {
+function renderCardHtml(data: CardState | DecodedCard): string {
   const imgSrc = escapeHtml(getCardImageSrc(data.imageIndex));
   const meta = cardDesignMeta[data.imageIndex] || { title: "Christmas Card" };
   const safeTitle = escapeHtml(meta.title);
@@ -146,12 +167,12 @@ function renderCardHtml(data) {
   `;
 }
 
-function wireFlipInteraction(container) {
-  const cardEl = container.querySelector(".card-container");
+function wireFlipInteraction(container: HTMLElement): void {
+  const cardEl = container.querySelector<HTMLElement>(".card-container");
   if (!cardEl) return;
   const toggleFlip = () => cardEl.classList.toggle("is-flipped");
   cardEl.addEventListener("click", toggleFlip);
-  cardEl.addEventListener("keydown", (event) => {
+  cardEl.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       toggleFlip();
@@ -160,8 +181,8 @@ function wireFlipInteraction(container) {
 }
 
 function renderStageCard() {
-  const stage = document.getElementById("card-stage");
-  const toolbar = document.getElementById("stage-toolbar");
+  const stage = requiredElement<HTMLElement>("card-stage");
+  const toolbar = requiredElement<HTMLElement>("stage-toolbar");
   const flipBtn = document.getElementById("flip-toggle-btn");
   if (!stage) return;
 
@@ -178,23 +199,23 @@ function renderStageCard() {
 
 /* ---------------- Canvas PNG Export ---------------- */
 
-function wrapCanvasText(ctx, text, maxWidth) {
+function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const paragraphs = String(text).split(/\r?\n/);
-  const lines = [];
+  const lines: string[] = [];
   paragraphs.forEach((para) => {
     const words = para.split(/\s+/).filter(Boolean);
     if (words.length === 0) {
       lines.push("");
       return;
     }
-    let current = words[0];
+    let current = words[0] ?? "";
     for (let i = 1; i < words.length; i += 1) {
       const testLine = `${current} ${words[i]}`;
       if (ctx.measureText(testLine).width <= maxWidth) {
         current = testLine;
       } else {
         lines.push(current);
-        current = words[i];
+        current = words[i] ?? "";
       }
     }
     lines.push(current);
@@ -202,14 +223,15 @@ function wrapCanvasText(ctx, text, maxWidth) {
   return lines;
 }
 
-async function downloadCardPng(data) {
+async function downloadCardPng(data: CardState | DecodedCard): Promise<void> {
   try {
     const canvas = document.createElement("canvas");
     canvas.width = 1000;
     canvas.height = 600;
     const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context is unavailable.");
 
-    const palettes = {
+    const palettes: Record<ThemeId, { bg: string; border: string; heading: string; text: string; accent: string }> = {
       classic: { bg: "#fffdf9", border: "#b91c1c", heading: "#7f1d1d", text: "#292524", accent: "#b91c1c" },
       emerald: { bg: "#113529", border: "#d4a353", heading: "#fef3c7", text: "#ecfdf5", accent: "#f3c97a" },
       frost: { bg: "#eff6ff", border: "#1d4ed8", heading: "#1e3a8a", text: "#1e293b", accent: "#1d4ed8" }
@@ -295,7 +317,7 @@ async function downloadCardPng(data) {
 
 /* ---------------- Wizard & Controls ---------------- */
 
-function setStep(stepNumber) {
+function setStep(stepNumber: number): void {
   [1, 2, 3].forEach((n) => {
     const panel = document.getElementById(`step-${n}`);
     const pill = document.querySelector(`.step-pill[data-step="${n}"]`);
@@ -304,10 +326,10 @@ function setStep(stepNumber) {
   });
 }
 
-function validateStep1() {
-  const senderEl = document.getElementById("sender-name");
-  const receiverEl = document.getElementById("receiver-name");
-  const messageEl = document.getElementById("card-message");
+function validateStep1(): boolean {
+  const senderEl = requiredElement<HTMLInputElement>("sender-name");
+  const receiverEl = requiredElement<HTMLInputElement>("receiver-name");
+  const messageEl = requiredElement<HTMLTextAreaElement>("card-message");
 
   state.senderName = senderEl.value.trim();
   state.receiverName = receiverEl.value.trim();
@@ -328,8 +350,8 @@ function validateStep1() {
 
 function populatePresets() {
   const container = document.getElementById("preset-chips");
-  const messageEl = document.getElementById("card-message");
-  const charCount = document.getElementById("char-count");
+  const messageEl = requiredElement<HTMLTextAreaElement>("card-message");
+  const charCount = requiredElement<HTMLElement>("char-count");
   if (!container || !messageEl) return;
 
   container.innerHTML = "";
@@ -361,7 +383,7 @@ function populateThemes() {
     btn.innerHTML = `<span class="theme-swatch" style="background:${theme.swatch}"></span><span>${escapeHtml(theme.label)}</span>`;
     btn.addEventListener("click", () => {
       state.theme = theme.id;
-      container.querySelectorAll(".theme-pill").forEach((el) => {
+      container.querySelectorAll<HTMLElement>(".theme-pill").forEach((el) => {
         el.classList.toggle("is-selected", el.dataset.theme === theme.id);
       });
       if (state.hasGenerated) renderStageCard();
@@ -389,9 +411,9 @@ function populateArtworkGrid() {
   });
 }
 
-function selectArtwork(idx) {
+function selectArtwork(idx: number): void {
   state.imageIndex = idx;
-  document.querySelectorAll(".art-thumb").forEach((el) => {
+  document.querySelectorAll<HTMLElement>(".art-thumb").forEach((el) => {
     el.classList.toggle("is-selected", Number(el.dataset.index) === idx);
   });
   if (state.hasGenerated) renderStageCard();
@@ -413,7 +435,109 @@ function updateReadySummary() {
   summary.textContent = `${formatName} for ${state.receiverName} • ${artTitle}`;
 }
 
-function generateCard() {
+function setAuthStatus(text: string, statusState: "loading" | "ready" | "error" = "ready"): void {
+  const status = document.getElementById("auth-status");
+  if (!status) return;
+  status.textContent = text;
+  status.dataset.state = statusState;
+}
+
+function initAuthControls(): void {
+  const authButton = document.getElementById("auth-button");
+  if (!(authButton instanceof HTMLButtonElement)) return;
+
+  const serviceState = getAuthServiceState();
+  if (!serviceState.configured) {
+    authButton.disabled = true;
+    authButton.textContent = "Google sign-in unavailable";
+    authButton.setAttribute("aria-label", serviceState.error || "Google sign-in is unavailable");
+    setAuthStatus(serviceState.error || "Google sign-in is not configured.", "error");
+    return;
+  }
+
+  authButton.disabled = true;
+  authButton.textContent = "Checking sign-in…";
+  authButton.setAttribute("aria-label", "Checking Google sign-in status");
+  setAuthStatus("Checking sign-in status…", "loading");
+
+  let signedIn = false;
+  const subscription = subscribeToAuthState((user) => {
+    signedIn = user !== null;
+    authButton.disabled = false;
+    authButton.textContent = signedIn ? "Sign out" : "Sign in with Google";
+    authButton.setAttribute("aria-label", signedIn ? `Sign out ${user?.displayName || user?.email || "of Google"}` : "Sign in with Google");
+    setAuthStatus(signedIn ? `Signed in as ${user?.displayName || user?.email || "Google user"}.` : "Not signed in.");
+  });
+
+  if (!subscription.configured) {
+    authButton.disabled = true;
+    authButton.textContent = "Google sign-in unavailable";
+    setAuthStatus(subscription.error || "Google sign-in is unavailable.", "error");
+    return;
+  }
+
+  authButton.addEventListener("click", async () => {
+    authButton.disabled = true;
+    authButton.setAttribute("aria-busy", "true");
+    authButton.textContent = signedIn ? "Signing out…" : "Signing in…";
+    setAuthStatus(signedIn ? "Signing out…" : "Opening Google sign-in…", "loading");
+    const result = signedIn ? await signOutUser() : await signInWithGoogle();
+    authButton.removeAttribute("aria-busy");
+    if (result.error) {
+      authButton.disabled = false;
+      setAuthStatus(result.error, "error");
+    }
+  });
+}
+
+async function generateMessageWithAi(): Promise<void> {
+  const senderEl = requiredElement<HTMLInputElement>("sender-name");
+  const receiverEl = requiredElement<HTMLInputElement>("receiver-name");
+  const messageEl = requiredElement<HTMLTextAreaElement>("card-message");
+  const charCount = requiredElement<HTMLElement>("char-count");
+  const button = document.getElementById("ai-generate-btn");
+  const feedback = document.getElementById("ai-feedback");
+  if (!(button instanceof HTMLButtonElement) || !feedback) return;
+
+  const senderName = senderEl.value.trim();
+  const receiverName = receiverEl.value.trim();
+  const context = messageEl.value.trim();
+  state.senderName = senderName;
+  state.receiverName = receiverName;
+  state.message = context;
+  if (!senderName || !receiverName || !context) {
+    feedback.textContent = "Add your name, the receiver’s name, and a little message context first.";
+    feedback.className = "ai-feedback is-error";
+    if (!senderName) senderEl.focus();
+    else if (!receiverName) receiverEl.focus();
+    else messageEl.focus();
+    return;
+  }
+
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "Generating…";
+  feedback.textContent = "Creating a message…";
+  feedback.className = "ai-feedback is-loading";
+  try {
+    const message = await generateCardMessage({ senderName, receiverName, occasion: "Christmas", tone: "warm and heartfelt", details: context });
+    messageEl.value = message;
+    state.message = message;
+    charCount.textContent = `${message.length} / 260`;
+    if (state.hasGenerated) renderStageCard();
+    feedback.textContent = "Message generated. You can edit it before creating your card.";
+    feedback.className = "ai-feedback is-success";
+  } catch (error: unknown) {
+    feedback.textContent = `${error instanceof Error ? error.message : "Could not generate a message."} Try again when you’re ready.`;
+    feedback.className = "ai-feedback is-error";
+  } finally {
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.textContent = "Generate with AI";
+  }
+}
+
+function generateCard(): void {
   if (!validateStep1()) {
     setStep(1);
     return;
@@ -430,10 +554,12 @@ function generateCard() {
 
 /* ---------------- Email Detection & Sending ---------------- */
 
-function loadEmailJsConfig() {
+function loadEmailJsConfig(): EmailJsConfig | null {
   try {
     const raw = localStorage.getItem(EMAILJS_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (!isRecord(parsed) || typeof parsed.serviceId !== "string" || typeof parsed.templateId !== "string" || typeof parsed.publicKey !== "string") return null;
+    return { serviceId: parsed.serviceId, templateId: parsed.templateId, publicKey: parsed.publicKey };
   } catch {
     return null;
   }
@@ -464,7 +590,7 @@ async function detectEmailBackend() {
   backendHealth = null;
 }
 
-function updateDeliveryBanner() {
+function updateDeliveryBanner(): void {
   const banner = document.getElementById("delivery-status-banner");
   const drawer = document.getElementById("emailjs-drawer");
   if (!banner) return;
@@ -481,7 +607,7 @@ function updateDeliveryBanner() {
       banner.textContent =
         "Local Email Server Ready (Test Preview Mode) — generates a real deliverable email preview link. Add SMTP details in .env for live inbox delivery.";
     }
-    if (drawer) drawer.open = false;
+    if (drawer instanceof HTMLDetailsElement) drawer.open = false;
   } else if (emailJs && emailJs.serviceId && emailJs.templateId && emailJs.publicKey) {
     banner.classList.add("is-ready");
     banner.textContent = "EmailJS browser delivery is configured and ready to send.";
@@ -491,13 +617,13 @@ function updateDeliveryBanner() {
   }
 }
 
-async function openEmailModal() {
+async function openEmailModal(): Promise<void> {
   if (!state.hasGenerated && !validateStep1()) return;
   if (!state.hasGenerated) generateCard();
 
-  const modal = document.getElementById("email-modal");
-  const subjectInput = document.getElementById("email-subject");
-  const feedback = document.getElementById("email-feedback");
+  const modal = requiredElement<HTMLElement>("email-modal");
+  const subjectInput = requiredElement<HTMLInputElement>("email-subject");
+  const feedback = requiredElement<HTMLElement>("email-feedback");
 
   if (subjectInput) {
     subjectInput.value = `Merry Christmas, ${state.receiverName}! A card from ${state.senderName}`;
@@ -509,25 +635,25 @@ async function openEmailModal() {
 
   const saved = loadEmailJsConfig();
   if (saved) {
-    document.getElementById("emailjs-service").value = saved.serviceId || "";
-    document.getElementById("emailjs-template").value = saved.templateId || "";
-    document.getElementById("emailjs-public-key").value = saved.publicKey || "";
+    requiredElement<HTMLInputElement>("emailjs-service").value = saved.serviceId || "";
+    requiredElement<HTMLInputElement>("emailjs-template").value = saved.templateId || "";
+    requiredElement<HTMLInputElement>("emailjs-public-key").value = saved.publicKey || "";
   }
 
   modal.classList.remove("hidden");
   await detectEmailBackend();
   updateDeliveryBanner();
-  document.getElementById("email-to")?.focus();
+  requiredElement<HTMLInputElement>("email-to")?.focus();
 }
 
-function closeEmailModal() {
-  document.getElementById("email-modal")?.classList.add("hidden");
+function closeEmailModal(): void {
+  requiredElement<HTMLElement>("email-modal")?.classList.add("hidden");
 }
 
-function openMailAppFallback() {
-  const toEmail = document.getElementById("email-to").value.trim();
+function openMailAppFallback(): void {
+  const toEmail = requiredElement<HTMLInputElement>("email-to").value.trim();
   const subject =
-    document.getElementById("email-subject").value.trim() ||
+    requiredElement<HTMLInputElement>("email-subject").value.trim() ||
     `Merry Christmas, ${state.receiverName}!`;
   const shareUrl = buildShareUrl(state);
   const body = [
@@ -544,7 +670,7 @@ function openMailAppFallback() {
   window.location.href = mailtoUrl;
 }
 
-async function sendViaEmailJs(config, payload) {
+async function sendViaEmailJs(config: EmailJsConfig, payload: EmailPayload): Promise<void> {
   const res = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -569,13 +695,13 @@ async function sendViaEmailJs(config, payload) {
   }
 }
 
-async function handleSendEmailSubmit(event) {
+async function handleSendEmailSubmit(event: SubmitEvent): Promise<void> {
   event.preventDefault();
-  const toEmail = document.getElementById("email-to").value.trim();
-  const replyTo = document.getElementById("email-reply-to").value.trim();
-  const subject = document.getElementById("email-subject").value.trim();
-  const feedback = document.getElementById("email-feedback");
-  const submitBtn = document.getElementById("send-email-submit");
+  const toEmail = requiredElement<HTMLInputElement>("email-to").value.trim();
+  const replyTo = requiredElement<HTMLInputElement>("email-reply-to").value.trim();
+  const subject = requiredElement<HTMLInputElement>("email-subject").value.trim();
+  const feedback = requiredElement<HTMLElement>("email-feedback");
+  const submitBtn = requiredElement<HTMLButtonElement>("send-email-submit");
 
   if (!toEmail) {
     showToast("Please enter the receiver's email address.");
@@ -608,7 +734,8 @@ async function handleSendEmailSubmit(event) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      const result = await res.json();
+      const rawResult: unknown = await res.json();
+      const result: ApiResult = isRecord(rawResult) ? rawResult as ApiResult : {};
       if (!res.ok || !result.ok) {
         throw new Error(result.error || "Email server error.");
       }
@@ -644,7 +771,7 @@ async function handleSendEmailSubmit(event) {
     openMailAppFallback();
   } catch (err) {
     feedback.className = "email-feedback is-error";
-    feedback.textContent = err?.message || "Failed to send email.";
+    feedback.textContent = err instanceof Error ? err.message : "Failed to send email.";
   } finally {
     submitBtn.disabled = false;
     submitBtn.innerHTML = originalBtnHtml;
@@ -653,7 +780,7 @@ async function handleSendEmailSubmit(event) {
 
 /* ---------------- Receiver Mode ---------------- */
 
-function initReceiverModeIfPresent() {
+function initReceiverModeIfPresent(): boolean {
   const params = new URLSearchParams(window.location.search);
   const token = params.get("card");
   if (!token) return false;
@@ -665,14 +792,14 @@ function initReceiverModeIfPresent() {
   const receiverView = document.getElementById("receiver-view");
   const envelope = document.getElementById("receiver-envelope");
   const revealed = document.getElementById("receiver-revealed");
-  const stage = document.getElementById("receiver-card-stage");
+  const stage = requiredElement<HTMLElement>("receiver-card-stage");
   const flipBtn = document.getElementById("receiver-flip-btn");
 
   studio?.classList.add("hidden");
   receiverView?.classList.remove("hidden");
 
-  document.getElementById("envelope-receiver-name").textContent = decoded.receiverName;
-  document.getElementById("envelope-sender-name").textContent = decoded.senderName;
+  requiredElement<HTMLElement>("envelope-receiver-name").textContent = decoded.receiverName;
+  requiredElement<HTMLElement>("envelope-sender-name").textContent = decoded.senderName;
 
   document.getElementById("open-envelope-btn")?.addEventListener("click", () => {
     envelope?.classList.add("hidden");
@@ -707,12 +834,14 @@ function initReceiverModeIfPresent() {
 
 /* ---------------- Subtle Snowfall ---------------- */
 
-function initSnowfall() {
-  const canvas = document.getElementById("snow-canvas");
+function initSnowfall(): void {
+  const canvas = requiredElement<HTMLCanvasElement>("snow-canvas");
   if (!canvas) return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-  const ctx = canvas.getContext("2d");
+  const snowCtx = canvas.getContext("2d");
+  if (!snowCtx) return;
+  const context: CanvasRenderingContext2D = snowCtx;
   let width = (canvas.width = window.innerWidth);
   let height = (canvas.height = window.innerHeight);
 
@@ -732,7 +861,7 @@ function initSnowfall() {
   });
 
   function tick() {
-    ctx.clearRect(0, 0, width, height);
+    context.clearRect(0, 0, width, height);
     flakes.forEach((f) => {
       f.y += f.speedY;
       f.x += f.drift;
@@ -743,10 +872,10 @@ function initSnowfall() {
       if (f.x > width + 6) f.x = -6;
       if (f.x < -6) f.x = width + 6;
 
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(255, 255, 255, ${f.alpha})`;
-      ctx.fill();
+      context.beginPath();
+      context.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      context.fillStyle = `rgba(255, 255, 255, ${f.alpha})`;
+      context.fill();
     });
     requestAnimationFrame(tick);
   }
@@ -755,7 +884,7 @@ function initSnowfall() {
 
 /* ---------------- Reset ---------------- */
 
-function resetAll() {
+function resetAll(): void {
   state.senderName = "";
   state.receiverName = "";
   state.message = "";
@@ -763,18 +892,18 @@ function resetAll() {
   state.theme = "classic";
   state.hasGenerated = false;
 
-  document.getElementById("sender-name").value = "";
-  document.getElementById("receiver-name").value = "";
-  document.getElementById("card-message").value = "";
-  document.getElementById("char-count").textContent = "0 / 260";
+  requiredElement<HTMLInputElement>("sender-name").value = "";
+  requiredElement<HTMLInputElement>("receiver-name").value = "";
+  requiredElement<HTMLTextAreaElement>("card-message").value = "";
+  requiredElement<HTMLElement>("char-count").textContent = "0 / 260";
 
-  document.querySelectorAll(".format-option").forEach((el) => {
+  document.querySelectorAll<HTMLElement>(".format-option").forEach((el) => {
     el.classList.toggle("is-selected", el.dataset.format === "flip-card");
   });
   populateThemes();
   shuffleArtwork();
 
-  const stage = document.getElementById("card-stage");
+  const stage = requiredElement<HTMLElement>("card-stage");
   stage.innerHTML = `
     <div class="stage-empty">
       <div class="stage-empty-icon" aria-hidden="true">
@@ -790,7 +919,7 @@ function resetAll() {
       <span class="indicator-sub">Fill in your names and message to begin.</span>
     </div>
   `;
-  document.getElementById("stage-toolbar")?.classList.add("hidden");
+  requiredElement<HTMLElement>("stage-toolbar")?.classList.add("hidden");
   setStep(1);
   document.getElementById("studio")?.scrollIntoView({ behavior: "smooth" });
   showToast("Ready for a brand new card!");
@@ -798,17 +927,18 @@ function resetAll() {
 
 /* ---------------- Boot ---------------- */
 
-function init() {
+function init(): void {
   populatePresets();
   populateThemes();
   populateArtworkGrid();
   initSnowfall();
+  initAuthControls();
   detectEmailBackend();
 
-  const senderEl = document.getElementById("sender-name");
-  const receiverEl = document.getElementById("receiver-name");
-  const messageEl = document.getElementById("card-message");
-  const charCount = document.getElementById("char-count");
+  const senderEl = requiredElement<HTMLInputElement>("sender-name");
+  const receiverEl = requiredElement<HTMLInputElement>("receiver-name");
+  const messageEl = requiredElement<HTMLTextAreaElement>("card-message");
+  const charCount = requiredElement<HTMLElement>("char-count");
 
   messageEl?.addEventListener("input", () => {
     charCount.textContent = `${messageEl.value.length} / 260`;
@@ -828,7 +958,7 @@ function init() {
   });
 
   // Stepper pills
-  document.querySelectorAll(".step-pill").forEach((pill) => {
+  document.querySelectorAll<HTMLElement>(".step-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
       const target = Number(pill.dataset.step);
       if (target >= 2 && !validateStep1()) return;
@@ -847,12 +977,15 @@ function init() {
   document.getElementById("back-to-1")?.addEventListener("click", () => setStep(1));
   document.getElementById("back-to-2")?.addEventListener("click", () => setStep(2));
   document.getElementById("generate-card-btn")?.addEventListener("click", generateCard);
+  document.getElementById("ai-generate-btn")?.addEventListener("click", () => {
+    void generateMessageWithAi();
+  });
 
   // Format selector
-  document.querySelectorAll(".format-option").forEach((btn) => {
+  document.querySelectorAll<HTMLElement>(".format-option").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.cardType = btn.dataset.format;
-      document.querySelectorAll(".format-option").forEach((el) => {
+      state.cardType = btn.dataset.format === "horizontal-card" ? "horizontal-card" : "flip-card";
+      document.querySelectorAll<HTMLElement>(".format-option").forEach((el) => {
         el.classList.toggle("is-selected", el === btn);
       });
       if (state.hasGenerated) {
@@ -890,17 +1023,17 @@ function init() {
   document.getElementById("open-email-modal-btn")?.addEventListener("click", openEmailModal);
   document.getElementById("stage-email-btn")?.addEventListener("click", openEmailModal);
   document.getElementById("close-email-modal")?.addEventListener("click", closeEmailModal);
-  document.getElementById("email-modal")?.addEventListener("click", (event) => {
-    if (event.target.id === "email-modal") closeEmailModal();
+  requiredElement<HTMLElement>("email-modal")?.addEventListener("click", (event) => {
+    if (event.target instanceof HTMLElement && event.target.id === "email-modal") closeEmailModal();
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeEmailModal();
   });
 
   document.getElementById("save-emailjs-btn")?.addEventListener("click", () => {
-    const serviceId = document.getElementById("emailjs-service").value.trim();
-    const templateId = document.getElementById("emailjs-template").value.trim();
-    const publicKey = document.getElementById("emailjs-public-key").value.trim();
+    const serviceId = requiredElement<HTMLInputElement>("emailjs-service").value.trim();
+    const templateId = requiredElement<HTMLInputElement>("emailjs-template").value.trim();
+    const publicKey = requiredElement<HTMLInputElement>("emailjs-public-key").value.trim();
     localStorage.setItem(EMAILJS_STORAGE_KEY, JSON.stringify({ serviceId, templateId, publicKey }));
     updateDeliveryBanner();
     showToast("EmailJS configuration saved!");
