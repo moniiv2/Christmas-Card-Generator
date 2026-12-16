@@ -44,6 +44,52 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Slim Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(185, 28, 28, 0.42) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(185, 28, 28, 0.48), rgba(212, 163, 83, 0.65));
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(185, 28, 28, 0.8), rgba(212, 163, 83, 0.92));
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.card-body-text::-webkit-scrollbar,
+.textarea-input::-webkit-scrollbar {
+  width: 4px;
+}
+
+.theme-emerald .card-body-text {
+  scrollbar-color: rgba(243, 201, 122, 0.55) transparent;
+}
+
+.theme-emerald .card-body-text::-webkit-scrollbar-thumb {
+  background: rgba(243, 201, 122, 0.55);
+}
+
+.theme-emerald .card-body-text::-webkit-scrollbar-thumb:hover {
+  background: rgba(243, 201, 122, 0.85);
+}
+
 .hidden {
   display: none !important;
 }
@@ -167,7 +213,7 @@ body {
 
 .hero-actions {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
   gap: 0.7rem 1rem;
   justify-content: center;
@@ -175,10 +221,12 @@ body {
 
 .auth-control {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  flex-wrap: wrap;
   justify-content: center;
-  gap: 0.35rem 0.55rem;
+  gap: 0.45rem;
+  padding-top: 3px;
+  text-align: center;
 }
 
 .hero-auth-btn {
@@ -199,10 +247,11 @@ body {
 }
 
 .auth-status {
-  max-width: 270px;
+  max-width: 260px;
   color: rgba(255, 250, 244, 0.78);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   line-height: 1.35;
+  text-align: center;
 }
 
 .auth-status[data-state="error"] {
@@ -213,7 +262,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.35rem 0.45rem 0.35rem 0.5rem;
+  padding: 0.35rem 0.9rem 0.35rem 0.45rem;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 250, 244, 0.28);
@@ -417,56 +466,6 @@ body {
   gap: 0.55rem;
 }
 
-.gmail-status-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.34rem 0.75rem;
-  border-radius: 999px;
-  font-size: 0.76rem;
-  font-weight: 600;
-}
-
-.gmail-status-badge.is-connected {
-  background: #eef6f2;
-  color: #065f46;
-  border: 1px solid #a7f3d0;
-}
-
-.gmail-status-badge.is-disconnected {
-  background: #fffbeb;
-  color: #92400e;
-  border: 1px solid #fde68a;
-}
-
-.gmail-connection-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.85rem;
-  padding: 0.85rem 1rem;
-  border-radius: 14px;
-  background: #fdf9f4;
-  border: 1px solid var(--border-warm);
-}
-
-.gmail-connection-card.is-connected {
-  background: #eef6f2;
-  border-color: #cce3d8;
-}
-
-.gmail-connection-copy strong {
-  display: block;
-  font-size: 0.88rem;
-  color: var(--ink-primary);
-}
-
-.gmail-connection-copy p {
-  margin: 0.15rem 0 0;
-  font-size: 0.79rem;
-  color: var(--ink-secondary);
-  line-height: 1.4;
-}
-
 .modal-sender-bar {
   display: flex;
   align-items: center;
@@ -495,25 +494,6 @@ body {
 .modal-sender-meta strong {
   font-size: 0.88rem;
   color: var(--ink-primary);
-}
-
-.gmail-connect-box {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.65rem;
-  padding: 0.85rem 0.95rem;
-  margin-bottom: 0.95rem;
-  border-radius: 12px;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-}
-
-.gmail-connect-hint {
-  margin: 0;
-  font-size: 0.82rem;
-  color: #78350f;
-  line-height: 1.45;
 }
 
 .send-confirm-box {
@@ -806,32 +786,6 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
-}
-
-.presets-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.ai-feedback {
-  min-height: 1.25rem;
-  color: var(--ink-muted);
-  font-size: 0.76rem;
-  line-height: 1.4;
-}
-
-.ai-feedback.is-loading {
-  color: var(--pine-light);
-}
-
-.ai-feedback.is-success {
-  color: #065f46;
-}
-
-.ai-feedback.is-error {
-  color: var(--crimson-dark);
 }
 
 .presets-label {
@@ -1475,6 +1429,18 @@ textarea:focus-visible {
   border-color: rgba(185, 28, 28, 0.35);
 }
 
+.footer-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.footer-signout-btn {
+  border: 1px solid var(--border-warm);
+  background: rgba(255, 255, 255, 0.7);
+}
+
 /* MODAL */
 .modal-backdrop {
   position: fixed;
@@ -1560,31 +1526,6 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
-}
-
-.emailjs-drawer {
-  border: 1px dashed var(--border-warm);
-  border-radius: 12px;
-  padding: 0.7rem 0.85rem;
-  font-size: 0.82rem;
-}
-
-.emailjs-drawer summary {
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--ink-secondary);
-}
-
-.drawer-hint {
-  margin: 0.5rem 0 0.65rem;
-  color: var(--ink-muted);
-  line-height: 1.45;
-}
-
-.drawer-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
 }
 
 .email-feedback {

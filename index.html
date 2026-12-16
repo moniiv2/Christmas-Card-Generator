@@ -56,7 +56,6 @@
                 <strong id="hero-user-name"></strong>
                 <span id="hero-user-email"></span>
               </div>
-              <button type="button" id="hero-signout-btn" class="btn btn-ghost hero-auth-btn">Sign out</button>
             </div>
             <button type="button" id="auth-button" class="gsi-material-button hidden" aria-label="Sign in with Google">
               <div class="gsi-material-button-state"></div>
@@ -162,7 +161,7 @@
           <p class="auth-gate-eyebrow">Google Sign-In Required</p>
           <h2 class="auth-gate-title">Sign in to Create &amp; Send Christmas Cards</h2>
           <p class="auth-gate-desc">
-            Sign in with your Google account to unlock the card studio, craft AI-assisted wishes,
+            Sign in with your Google account to unlock the card studio, craft personalized holiday wishes,
             and send interactive Christmas cards to your loved ones.
           </p>
           <div class="auth-gate-actions">
@@ -195,9 +194,6 @@
             <div class="studio-user-name" id="studio-user-name"></div>
             <div class="studio-user-email" id="studio-user-email"></div>
           </div>
-        </div>
-        <div class="studio-user-actions">
-          <button type="button" id="studio-signout-btn" class="btn btn-ghost btn-sm">Sign out</button>
         </div>
       </div>
 
@@ -284,12 +280,8 @@
             </div>
 
             <div class="presets-block">
-              <div class="presets-heading">
-                <span class="presets-label">Need inspiration?</span>
-                <button type="button" id="ai-generate-btn" class="text-btn">Generate with AI</button>
-              </div>
+              <span class="presets-label">Need inspiration?</span>
               <div id="preset-chips" class="preset-chips"></div>
-              <div id="ai-feedback" class="ai-feedback" aria-live="polite"></div>
             </div>
 
             <div class="step-actions end">
@@ -491,13 +483,18 @@
         <div class="footer-center">
           <p class="footer-title">Christmas Card Generator</p>
           <p class="footer-sub">Spread joy, warmth, and holiday cheer with a custom card.</p>
-          <button type="button" id="reset-all-btn" class="refresh-link">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-              <path d="M3 3v5h5" />
-            </svg>
-            Reset &amp; Create Another Card
-          </button>
+          <div class="footer-actions">
+            <button type="button" id="reset-all-btn" class="refresh-link">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              Reset &amp; Create Another Card
+            </button>
+            <button type="button" id="footer-signout-btn" class="btn btn-ghost btn-sm footer-signout-btn hidden">
+              Sign out
+            </button>
+          </div>
         </div>
         <img
           src="CCG images/bottom_image1-removebg-preview.png"

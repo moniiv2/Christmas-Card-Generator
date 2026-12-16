@@ -11,18 +11,11 @@ import {
   verifyFirebaseIdToken,
   type VerifiedFirebaseUser
 } from "./src/firebase-verify.js";
-import {
-  generateCardMessage,
-  GeminiNotConfiguredError,
-  getGeminiServiceStatus
-} from "./src/gemini.js";
 import type {
   CardEmailTemplateInput,
   DeliveryMode,
   EmailThemePalette,
   ErrorResponse,
-  GenerateMessageRequest,
-  GenerateMessageResponse,
   HealthResponse,
   SendCardRequest,
   SendCardResponse
@@ -35,13 +28,9 @@ dotenv.config({ path: path.join(__dirname, ".env") });
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const RESEND_API_ENDPOINT = "https://api.resend.com/emails";
+const CREATE_CARD_URL = "https://christmas-card-generator-bice.vercel.app/";
 
 type SendCardHttpRequest = Request<Record<string, never>, SendCardResponse | ErrorResponse, SendCardRequest>;
-type GenerateMessageHttpRequest = Request<
-  Record<string, never>,
-  GenerateMessageResponse | ErrorResponse,
-  GenerateMessageRequest
->;
 
 type SmtpConfig = {
   host: string;
@@ -125,7 +114,12 @@ async function authenticateFirebaseRequest(req: Request): Promise<VerifiedFireba
 
 function resolveCardImage(imagePath: unknown): string | null {
   if (typeof imagePath !== "string" || !imagePath) return null;
-  const normalized = imagePath.replace(/^\/+/, "");
+  let normalized = imagePath.replace(/^\/+/, "");
+  try {
+    normalized = decodeURIComponent(normalized);
+  } catch {
+    return null;
+  }
   const fullPath = path.resolve(__dirname, normalized);
   const imagesDir = path.resolve(__dirname, "CCG images");
   if (!fullPath.startsWith(imagesDir + path.sep)) {
@@ -135,6 +129,14 @@ function resolveCardImage(imagePath: unknown): string | null {
     return null;
   }
   return fullPath;
+}
+
+function getImageMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".gif") return "image/gif";
+  return "image/jpeg";
 }
 
 function getEmailThemePalette(themeId: string): EmailThemePalette {
@@ -178,14 +180,13 @@ function buildCardEmailHtml({
   receiverName,
   message,
   theme,
-  hasAttachment,
-  shareUrl
+  hasAttachment
 }: CardEmailTemplateInput): string {
   const palette = getEmailThemePalette(theme);
   const safeSender = escapeHtml(senderName);
   const safeReceiver = escapeHtml(receiverName);
   const safeMessage = escapeHtml(message).replace(/\n/g, "<br>");
-  const safeShareUrl = /^https?:\/\//i.test(shareUrl ?? "") ? escapeHtml(shareUrl) : "";
+  const safeCreateCardUrl = escapeHtml(CREATE_CARD_URL);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -193,65 +194,208 @@ function buildCardEmailHtml({
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>A Christmas Card for ${safeReceiver}</title>
+  <style type="text/css">
+    @supports (transform-style: preserve-3d) and ((-webkit-backface-visibility: hidden) or (backface-visibility: hidden)) {
+      .ccg-support-probe:checked ~ .ccg-interactive-wrap {
+        display: block !important;
+      }
+      .ccg-support-probe:checked ~ .ccg-fallback-wrap {
+        display: none !important;
+      }
+      .ccg-flip-input {
+        display: block !important;
+        position: absolute;
+        opacity: 0;
+        width: 1px;
+        height: 1px;
+        margin: 0;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        pointer-events: none;
+      }
+      .ccg-flip-label {
+        display: block;
+        width: 100%;
+        max-width: 420px;
+        margin: 0 auto;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .ccg-flip-scene {
+        display: block;
+        width: 100%;
+        height: 440px;
+        -webkit-perspective: 1200px;
+        perspective: 1200px;
+      }
+      .ccg-flip-card {
+        display: block;
+        position: relative;
+        width: 100%;
+        height: 100%;
+        border-radius: 20px;
+        -webkit-transform-style: preserve-3d;
+        transform-style: preserve-3d;
+        -webkit-transition: -webkit-transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+        transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+      }
+      .ccg-flip-input:checked + .ccg-flip-scene .ccg-flip-card {
+        -webkit-transform: rotateY(180deg);
+        transform: rotateY(180deg);
+      }
+      .ccg-face {
+        display: block;
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        border-radius: 20px;
+        overflow: hidden;
+        -webkit-backface-visibility: hidden;
+        backface-visibility: hidden;
+        box-sizing: border-box;
+      }
+      .ccg-front {
+        -webkit-transform: rotateY(0deg);
+        transform: rotateY(0deg);
+      }
+      .ccg-back {
+        -webkit-transform: rotateY(180deg);
+        transform: rotateY(180deg);
+        padding: 18px;
+      }
+      .ccg-back-frame {
+        display: -webkit-flex;
+        display: flex;
+        -webkit-flex-direction: column;
+        flex-direction: column;
+        -webkit-justify-content: space-between;
+        justify-content: space-between;
+        height: 100%;
+        border-radius: 14px;
+        padding: 20px 18px;
+        box-sizing: border-box;
+        text-align: center;
+      }
+      .ccg-message-scroll {
+        overflow-y: auto;
+        max-height: 185px;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(212, 163, 83, 0.55) transparent;
+      }
+      .ccg-message-scroll::-webkit-scrollbar {
+        width: 4px;
+      }
+      .ccg-message-scroll::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .ccg-message-scroll::-webkit-scrollbar-thumb {
+        background: rgba(212, 163, 83, 0.55);
+        border-radius: 999px;
+      }
+    }
+    @media (hover: hover) {
+      .ccg-flip-scene:hover .ccg-flip-card {
+        -webkit-transform: rotateY(180deg);
+        transform: rotateY(180deg);
+      }
+    }
+    @media screen and (max-width: 480px) {
+      .ccg-flip-scene {
+        height: 430px !important;
+      }
+      .ccg-back {
+        padding: 14px !important;
+      }
+      .ccg-back-frame {
+        padding: 16px 14px !important;
+      }
+    }
+  </style>
 </head>
 <body style="margin:0;padding:24px 12px;background-color:${palette.outerBg};font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;">
-    <tr><td align="center" style="padding-bottom:16px;"><span style="display:inline-block;padding:6px 14px;border-radius:999px;background-color:rgba(255,255,255,0.1);color:#fde68a;font-size:12px;letter-spacing:1.5px;text-transform:uppercase;font-weight:600;">Holiday Card Studio</span></td></tr>
-    <tr><td style="background-color:${palette.cardBg};border-radius:20px;border:2px solid ${palette.border};overflow:hidden;box-shadow:0 20px 40px rgba(0,0,0,0.35);">
-      ${hasAttachment ? `<div style="width:100%;background-color:#ffffff;text-align:center;"><img src="cid:card-artwork" alt="Christmas Card Artwork" style="display:block;width:100%;max-height:360px;object-fit:cover;border-bottom:2px solid ${palette.border};" /></div>` : ""}
-      <div style="padding:32px 28px;text-align:center;"><p style="margin:0 0 8px 0;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:${palette.accent};font-weight:700;">Season's Greetings</p>
-        <h1 style="margin:0 0 18px 0;font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.25;color:${palette.heading};">Merry Christmas, ${safeReceiver}!</h1>
-        <p style="margin:0 0 26px 0;font-size:16px;line-height:1.7;color:${palette.text};">${safeMessage}</p>
-        <div style="display:inline-block;padding-top:14px;border-top:1px solid ${palette.border};"><p style="margin:0;font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:18px;color:${palette.accent};">With love, ${safeSender}</p></div>
-        ${safeShareUrl ? `<div style="margin-top:28px;"><a href="${safeShareUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;border-radius:999px;background-color:${palette.accent};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;letter-spacing:0.3px;">Open Interactive Card</a></div>` : ""}
-      </div>
-    </td></tr>
-    <tr><td align="center" style="padding-top:16px;color:#cbd5e1;font-size:12px;">Sent with warmth from Christmas Card Generator</td></tr>
+    <tr>
+      <td align="center" style="padding-bottom:16px;">
+        <span style="display:inline-block;padding:6px 14px;border-radius:999px;background-color:rgba(255,255,255,0.1);color:#fde68a;font-size:12px;letter-spacing:1.5px;text-transform:uppercase;font-weight:600;">Holiday Card Studio</span>
+      </td>
+    </tr>
+    <tr>
+      <td align="center">
+        <!--[if !mso]><!-->
+        <input type="checkbox" id="ccg-support-probe" class="ccg-support-probe" checked="checked" style="display:none !important;max-height:0;overflow:hidden;mso-hide:all;" />
+        <div class="ccg-interactive-wrap" style="display:none;mso-hide:all;width:100%;">
+          <label for="ccg-flip-toggle" class="ccg-flip-label" style="cursor:pointer;">
+            <input type="checkbox" id="ccg-flip-toggle" class="ccg-flip-input" style="display:none;mso-hide:all;" />
+            <span class="ccg-flip-scene">
+              <span class="ccg-flip-card">
+                <span class="ccg-face ccg-front" style="background-color:${palette.cardBg};border:4px solid rgba(255,255,255,0.92);">
+                  ${hasAttachment
+                    ? `<img src="cid:card-artwork" alt="Christmas Card Artwork" style="display:block;width:100%;height:100%;object-fit:cover;" />`
+                    : `<span style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;padding:32px;box-sizing:border-box;text-align:center;background-color:${palette.cardBg};"><span style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:${palette.accent};font-weight:700;">Season's Greetings</span><span style="margin-top:12px;font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.25;color:${palette.heading};font-weight:700;">For ${safeReceiver}</span></span>`}
+                  <span style="position:absolute;bottom:14px;left:50%;-webkit-transform:translateX(-50%);transform:translateX(-50%);display:inline-block;padding:6px 14px;border-radius:999px;background-color:rgba(15,23,42,0.78);color:#ffffff;font-size:12px;font-weight:600;letter-spacing:0.3px;white-space:nowrap;">Tap or hover to flip card</span>
+                </span>
+                <span class="ccg-face ccg-back" style="background-color:${palette.cardBg};border:2px solid ${palette.border};">
+                  <span class="ccg-back-frame" style="border:1.5px solid ${palette.border};">
+                    <span>
+                      <span style="display:block;margin:0 0 6px 0;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:${palette.accent};font-weight:700;">Season's Greetings</span>
+                      <span style="display:block;margin:0 0 14px 0;font-family:Georgia,'Times New Roman',serif;font-size:24px;line-height:1.25;color:${palette.heading};font-weight:700;">Merry Christmas, ${safeReceiver}!</span>
+                    </span>
+                    <span class="ccg-message-scroll" style="display:block;font-size:15px;line-height:1.65;color:${palette.text};">${safeMessage}</span>
+                    <span>
+                      <span style="display:inline-block;padding-top:12px;border-top:1px solid ${palette.border};font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:18px;color:${palette.accent};">With love, ${safeSender}</span>
+                      <span style="display:block;margin-top:8px;font-size:11px;color:${palette.muted};">Tap card to flip back</span>
+                    </span>
+                  </span>
+                </span>
+              </span>
+            </span>
+          </label>
+        </div>
+        <!--<![endif]-->
+
+        <div class="ccg-fallback-wrap">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:${palette.cardBg};border-radius:20px;border:2px solid ${palette.border};overflow:hidden;box-shadow:0 20px 40px rgba(0,0,0,0.35);">
+            <tr>
+              <td>
+                ${hasAttachment ? `<div style="width:100%;background-color:#ffffff;text-align:center;"><img src="cid:card-artwork" alt="Christmas Card Artwork" style="display:block;width:100%;max-height:360px;object-fit:cover;border-bottom:2px solid ${palette.border};" /></div>` : ""}
+                <div style="padding:32px 28px;text-align:center;">
+                  <p style="margin:0 0 8px 0;font-size:12px;letter-spacing:2px;text-transform:uppercase;color:${palette.accent};font-weight:700;">Season's Greetings</p>
+                  <h1 style="margin:0 0 18px 0;font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.25;color:${palette.heading};">Merry Christmas, ${safeReceiver}!</h1>
+                  <p style="margin:0 0 26px 0;font-size:16px;line-height:1.7;color:${palette.text};">${safeMessage}</p>
+                  <div style="display:inline-block;padding-top:14px;border-top:1px solid ${palette.border};">
+                    <p style="margin:0;font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:18px;color:${palette.accent};">With love, ${safeSender}</p>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          </table>
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="padding-top:24px;">
+        <a href="${safeCreateCardUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 26px;border-radius:999px;background-color:${palette.accent};color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;letter-spacing:0.3px;">Create Your Card</a>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" style="padding-top:16px;color:#cbd5e1;font-size:12px;">Sent with warmth from Christmas Card Generator</td>
+    </tr>
   </table>
 </body>
 </html>`;
 }
 
 app.get("/api/health", (_req: Request, res: Response<HealthResponse>): void => {
-  const authConfigured = isFirebaseConfigured();
-  const geminiStatus = getGeminiServiceStatus();
   res.json({
     ok: true,
-    authConfigured,
-    geminiConfigured: geminiStatus.configured,
-    geminiModel: geminiStatus.model,
+    authConfigured: isFirebaseConfigured(),
     deliveryMode: getActiveDeliveryMode()
   });
-});
-
-app.post("/api/generate-message", async (req: GenerateMessageHttpRequest, res: Response<GenerateMessageResponse | ErrorResponse>) => {
-  try {
-    await authenticateFirebaseRequest(req);
-  } catch (error: unknown) {
-    if (error instanceof FirebaseAuthVerificationError) {
-      res.status(error.status).json({ ok: false, error: error.message });
-      return;
-    }
-    res.status(401).json({ ok: false, error: "Authentication failed." });
-    return;
-  }
-
-  if (!getGeminiServiceStatus().configured) {
-    res.status(503).json({ ok: false, error: "Gemini message generation is not configured. Set GEMINI_API_KEY on the server." });
-    return;
-  }
-
-  try {
-    const message = await generateCardMessage(req.body ?? {});
-    res.json({ ok: true, message });
-  } catch (error: unknown) {
-    if (error instanceof GeminiNotConfiguredError) {
-      res.status(503).json({ ok: false, error: error.message });
-      return;
-    }
-    console.error("Failed to generate card message:", error);
-    res.status(500).json({ ok: false, error: "Failed to generate a card message." });
-  }
 });
 
 app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCardResponse | ErrorResponse>) => {
@@ -280,7 +424,6 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
     const receiverName = readString(body.receiverName);
     const message = readString(body.message);
     const theme = readString(body.theme) || "classic";
-    const shareUrl = readString(body.shareUrl);
 
     if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
       res.status(400).json({ ok: false, error: "Please enter a valid receiver email address." });
@@ -293,17 +436,16 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
 
     const resolvedImg = resolveCardImage(body.imagePath);
     const emailSubject = subject || `Merry Christmas, ${sanitizeHeaderText(receiverName)}! A card from ${senderName}`;
-    const textBody = `Merry Christmas, ${receiverName}!\n\n${message}\n\nWith love,\n${senderName}${shareUrl ? `\n\nOpen your interactive card: ${shareUrl}` : ""}`;
+    const textBody = `Merry Christmas, ${receiverName}!\n\n${message}\n\nWith love,\n${senderName}\n\nCreate Your Card: ${CREATE_CARD_URL}`;
     const html = buildCardEmailHtml({
       senderName,
       receiverName,
       message,
       theme,
-      hasAttachment: resolvedImg !== null,
-      shareUrl: shareUrl || undefined
+      hasAttachment: resolvedImg !== null
     });
 
-    const displayFromName = senderName.replace(/"/g, "");
+    const displayFromName = senderName.replace(/["\\]/g, "");
     const resend = getResendConfig();
 
     if (resend) {
@@ -315,6 +457,7 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
             {
               filename: path.basename(resolvedImg),
               content: fs.readFileSync(resolvedImg).toString("base64"),
+              content_type: getImageMimeType(resolvedImg),
               content_id: "card-artwork"
             }
           ]

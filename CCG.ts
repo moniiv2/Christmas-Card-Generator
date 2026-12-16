@@ -13,7 +13,6 @@ import {
   signOutUser,
   subscribeToAuthState
 } from "./src/auth";
-import { generateCardMessage } from "./src/gemini-client";
 
 type CardType = "flip-card" | "horizontal-card";
 interface CardState { senderName: string; receiverName: string; message: string; cardType: CardType; theme: ThemeId; imageIndex: number; hasGenerated: boolean; }
@@ -202,14 +201,11 @@ function renderStageCard() {
   const stage = requiredElement<HTMLElement>("card-stage");
   const toolbar = requiredElement<HTMLElement>("stage-toolbar");
   const flipBtn = document.getElementById("flip-toggle-btn");
-  if (!stage) return;
 
   stage.innerHTML = renderCardHtml(state);
   wireFlipInteraction(stage);
 
-  if (toolbar) {
-    toolbar.classList.remove("hidden");
-  }
+  toolbar.classList.remove("hidden");
   if (flipBtn) {
     flipBtn.classList.toggle("hidden", state.cardType !== "flip-card");
   }
@@ -262,10 +258,10 @@ async function downloadCardPng(data: CardState | DecodedCard): Promise<void> {
 
     // Load artwork
     const img = new Image();
-    img.src = getCardImageSrc(data.imageIndex);
     await new Promise((resolve, reject) => {
       img.onload = resolve;
       img.onerror = reject;
+      img.src = getCardImageSrc(data.imageIndex);
     });
 
     // Draw left artwork pane (cover crop)
@@ -311,10 +307,18 @@ async function downloadCardPng(data: CardState | DecodedCard): Promise<void> {
     y += 14;
     ctx.fillStyle = pal.text;
     ctx.font = "400 22px 'Plus Jakarta Sans', sans-serif";
-    const msgLines = wrapCanvasText(ctx, data.message, maxTextWidth);
-    msgLines.slice(0, 8).forEach((line) => {
+    let msgLines = wrapCanvasText(ctx, data.message, maxTextWidth);
+    let msgLineHeight = 32;
+    let maxMsgLines = 8;
+    if (msgLines.length > 8) {
+      ctx.font = "400 19px 'Plus Jakarta Sans', sans-serif";
+      msgLines = wrapCanvasText(ctx, data.message, maxTextWidth);
+      msgLineHeight = 27;
+      maxMsgLines = 10;
+    }
+    msgLines.slice(0, maxMsgLines).forEach((line) => {
       ctx.fillText(line, textX, y);
-      y += 32;
+      y += msgLineHeight;
     });
 
     ctx.fillStyle = pal.accent;
@@ -370,7 +374,7 @@ function populatePresets() {
   const container = document.getElementById("preset-chips");
   const messageEl = requiredElement<HTMLTextAreaElement>("card-message");
   const charCount = requiredElement<HTMLElement>("char-count");
-  if (!container || !messageEl) return;
+  if (!container) return;
 
   container.innerHTML = "";
   messagePresets.forEach((preset) => {
@@ -486,6 +490,7 @@ function renderAuthView(): void {
   const heroCtaLink = document.getElementById("hero-cta-link");
   const heroUserPill = document.getElementById("hero-user-pill");
   const heroSignInBtn = document.getElementById("auth-button");
+  const footerSignOutBtn = document.getElementById("footer-signout-btn");
 
   if (studioRoot) {
     studioRoot.classList.toggle("hidden", isReceiverMode);
@@ -495,6 +500,8 @@ function renderAuthView(): void {
     authGate?.classList.toggle("hidden", isCheckingAuth || currentUser !== null);
     studio?.classList.toggle("hidden", isCheckingAuth || currentUser === null);
   }
+
+  footerSignOutBtn?.classList.toggle("hidden", currentUser === null);
 
   if (heroCtaLink instanceof HTMLAnchorElement) {
     heroCtaLink.href = currentUser ? "#studio" : "#auth-gate";
@@ -602,8 +609,7 @@ async function handleSignOutClick(): Promise<void> {
 function initAuthControls(): void {
   const heroSignInBtn = document.getElementById("auth-button");
   const gateSignInBtn = document.getElementById("gate-signin-btn");
-  const heroSignOutBtn = document.getElementById("hero-signout-btn");
-  const studioSignOutBtn = document.getElementById("studio-signout-btn");
+  const footerSignOutBtn = document.getElementById("footer-signout-btn");
 
   const serviceState = getAuthServiceState();
   if (!serviceState.configured) {
@@ -638,59 +644,9 @@ function initAuthControls(): void {
   gateSignInBtn?.addEventListener("click", () => {
     void handleGoogleSignInClick();
   });
-  heroSignOutBtn?.addEventListener("click", () => {
+  footerSignOutBtn?.addEventListener("click", () => {
     void handleSignOutClick();
   });
-  studioSignOutBtn?.addEventListener("click", () => {
-    void handleSignOutClick();
-  });
-}
-
-async function generateMessageWithAi(): Promise<void> {
-  const senderEl = requiredElement<HTMLInputElement>("sender-name");
-  const receiverEl = requiredElement<HTMLInputElement>("receiver-name");
-  const messageEl = requiredElement<HTMLTextAreaElement>("card-message");
-  const charCount = requiredElement<HTMLElement>("char-count");
-  const button = document.getElementById("ai-generate-btn");
-  const feedback = document.getElementById("ai-feedback");
-  if (!(button instanceof HTMLButtonElement) || !feedback) return;
-
-  const senderName = senderEl.value.trim();
-  const receiverName = receiverEl.value.trim();
-  const context = messageEl.value.trim();
-  state.senderName = senderName;
-  state.receiverName = receiverName;
-  state.message = context;
-  if (!senderName || !receiverName || !context) {
-    feedback.textContent = "Add your name, the receiver’s name, and a little message context first.";
-    feedback.className = "ai-feedback is-error";
-    if (!senderName) senderEl.focus();
-    else if (!receiverName) receiverEl.focus();
-    else messageEl.focus();
-    return;
-  }
-
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
-  button.textContent = "Generating…";
-  feedback.textContent = "Creating a message…";
-  feedback.className = "ai-feedback is-loading";
-  try {
-    const message = await generateCardMessage({ senderName, receiverName, occasion: "Christmas", tone: "warm and heartfelt", details: context });
-    messageEl.value = message;
-    state.message = message;
-    charCount.textContent = `${message.length} / 260`;
-    if (state.hasGenerated) renderStageCard();
-    feedback.textContent = "Message generated. You can edit it before creating your card.";
-    feedback.className = "ai-feedback is-success";
-  } catch (error: unknown) {
-    feedback.textContent = `${error instanceof Error ? error.message : "Could not generate a message."} Try again when you’re ready.`;
-    feedback.className = "ai-feedback is-error";
-  } finally {
-    button.disabled = false;
-    button.removeAttribute("aria-busy");
-    button.textContent = "Generate with AI";
-  }
 }
 
 function generateCard(): void {
@@ -761,7 +717,10 @@ function openEmailModal(): void {
     showToast("Please sign in with your Google account first.");
     return;
   }
-  if (!state.hasGenerated && !validateStep1()) return;
+  if (!validateStep1()) {
+    setStep(1);
+    return;
+  }
   if (!state.hasGenerated) generateCard();
 
   const modal = requiredElement<HTMLElement>("email-modal");
@@ -785,7 +744,7 @@ function openEmailModal(): void {
 
 function closeEmailModal(): void {
   hideSendConfirmation();
-  requiredElement<HTMLElement>("email-modal")?.classList.add("hidden");
+  requiredElement<HTMLElement>("email-modal").classList.add("hidden");
 }
 
 function handleSendEmailSubmit(event: SubmitEvent): void {
@@ -805,6 +764,11 @@ function handleSendEmailSubmit(event: SubmitEvent): void {
   if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
     showToast("Please enter a valid receiver email address.");
     requiredElement<HTMLInputElement>("email-to").focus();
+    return;
+  }
+  if (replyTo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo)) {
+    showToast("Please enter a valid Reply-To email address or leave it blank.");
+    requiredElement<HTMLInputElement>("email-reply-to").focus();
     return;
   }
 
@@ -950,7 +914,6 @@ function initReceiverModeIfPresent(): boolean {
 
 function initSnowfall(): void {
   const canvas = requiredElement<HTMLCanvasElement>("snow-canvas");
-  if (!canvas) return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
   const snowCtx = canvas.getContext("2d");
@@ -1054,14 +1017,14 @@ function init(): void {
   const messageEl = requiredElement<HTMLTextAreaElement>("card-message");
   const charCount = requiredElement<HTMLElement>("char-count");
 
-  messageEl?.addEventListener("input", () => {
+  messageEl.addEventListener("input", () => {
     charCount.textContent = `${messageEl.value.length} / 260`;
     state.message = messageEl.value;
     if (state.hasGenerated) renderStageCard();
   });
 
   [senderEl, receiverEl].forEach((el) => {
-    el?.addEventListener("input", () => {
+    el.addEventListener("input", () => {
       state.senderName = senderEl.value;
       state.receiverName = receiverEl.value;
       if (state.hasGenerated) {
@@ -1091,9 +1054,6 @@ function init(): void {
   document.getElementById("back-to-1")?.addEventListener("click", () => setStep(1));
   document.getElementById("back-to-2")?.addEventListener("click", () => setStep(2));
   document.getElementById("generate-card-btn")?.addEventListener("click", generateCard);
-  document.getElementById("ai-generate-btn")?.addEventListener("click", () => {
-    void generateMessageWithAi();
-  });
 
   // Format selector
   document.querySelectorAll<HTMLElement>(".format-option").forEach((btn) => {
@@ -1137,13 +1097,18 @@ function init(): void {
   document.getElementById("open-email-modal-btn")?.addEventListener("click", openEmailModal);
   document.getElementById("stage-email-btn")?.addEventListener("click", openEmailModal);
   document.getElementById("close-email-modal")?.addEventListener("click", closeEmailModal);
-  requiredElement<HTMLElement>("email-modal")?.addEventListener("click", (event) => {
+  requiredElement<HTMLElement>("email-modal").addEventListener("click", (event) => {
     if (event.target instanceof HTMLElement && event.target.id === "email-modal") closeEmailModal();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeEmailModal();
+    if (event.key === "Escape" && !requiredElement<HTMLElement>("email-modal").classList.contains("hidden")) {
+      closeEmailModal();
+    }
   });
 
+  ["email-to", "email-reply-to", "email-subject"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", hideSendConfirmation);
+  });
   document.getElementById("send-email-form")?.addEventListener("submit", handleSendEmailSubmit);
   document.getElementById("cancel-send-email-btn")?.addEventListener("click", hideSendConfirmation);
   document.getElementById("confirm-send-email-btn")?.addEventListener("click", () => {

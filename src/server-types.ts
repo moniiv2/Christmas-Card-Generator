@@ -7,6 +7,7 @@ export interface SendCardRequest {
   senderName?: unknown;
   receiverName?: unknown;
   message?: unknown;
+  cardType?: unknown;
   theme?: unknown;
   imagePath?: unknown;
   shareUrl?: unknown;
@@ -31,22 +32,7 @@ export interface ErrorResponse {
 export interface HealthResponse {
   ok: true;
   authConfigured: boolean;
-  geminiConfigured: boolean;
-  geminiModel: string;
   deliveryMode: DeliveryMode;
-}
-
-export interface GenerateMessageRequest {
-  senderName?: unknown;
-  receiverName?: unknown;
-  occasion?: unknown;
-  tone?: unknown;
-  details?: unknown;
-}
-
-export interface GenerateMessageResponse {
-  ok: true;
-  message: string;
 }
 
 export interface CardEmailTemplateInput {
@@ -55,7 +41,6 @@ export interface CardEmailTemplateInput {
   message: string;
   theme: EmailTheme;
   hasAttachment: boolean;
-  shareUrl?: string | undefined;
 }
 
 export interface EmailThemePalette {
