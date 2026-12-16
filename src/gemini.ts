@@ -1,8 +1,8 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenAI } from "@google/genai";
 
 import type { GenerateMessageRequest } from "./server-types.js";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-4-hydrogen";
 const MAX_GENERATED_MESSAGE_LENGTH = 1_000;
 
 export interface GeminiServiceStatus {
@@ -55,7 +55,7 @@ function buildPrompt(request: GenerateMessageRequest): string {
     `Sender: ${senderName}.`,
     `Tone: ${tone}.`,
     details ? `Additional details: ${details}.` : "",
-    "Keep it warm, personal, and suitable for a Christmas card.",
+    "Keep it warm, personal, and under 240 characters so it fits cleanly on a Christmas card.",
     "Return only the message text, with no quotation marks, greeting-card label, or explanation."
   ]
     .filter(Boolean)
@@ -68,10 +68,16 @@ export async function generateCardMessage(request: GenerateMessageRequest): Prom
     throw new GeminiNotConfiguredError();
   }
 
-  const client = new GoogleGenerativeAI(config.apiKey);
-  const model = client.getGenerativeModel({ model: config.model });
-  const result = await model.generateContent(buildPrompt(request));
-  const message = result.response.text().trim();
+  const ai = new GoogleGenAI({
+    apiKey: config.apiKey,
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+  });
+  const interaction = await ai.interactions.create({
+    model: config.model,
+    input: buildPrompt(request),
+    store: false
+  });
+  const message = (interaction.output_text ?? "").trim();
 
   if (!message) {
     throw new Error("Gemini returned an empty card message.");

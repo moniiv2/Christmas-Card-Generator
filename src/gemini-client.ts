@@ -1,3 +1,5 @@
+import { getFirebaseIdToken } from "./auth";
+
 export interface GenerateCardMessageInput {
   senderName: string;
   receiverName: string;
@@ -27,6 +29,11 @@ function isError(value: unknown): value is GenerateCardMessageError {
 }
 
 export async function generateCardMessage(input: GenerateCardMessageInput, retries = 1): Promise<string> {
+  const idToken = await getFirebaseIdToken();
+  if (!idToken) {
+    throw new Error("Please sign in with your Google account before generating an AI message.");
+  }
+
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
@@ -36,7 +43,10 @@ export async function generateCardMessage(input: GenerateCardMessageInput, retri
     try {
       const response = await fetch("/api/generate-message", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`
+        },
         body: JSON.stringify(input),
         signal: controller.signal
       });

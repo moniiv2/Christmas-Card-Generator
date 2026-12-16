@@ -1,10 +1,16 @@
 import dotenv from "dotenv";
-import express, { type NextFunction, type Request, type Response } from "express";
+import express, { type Request, type Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import nodemailer from "nodemailer";
 
+import {
+  FirebaseAuthVerificationError,
+  isFirebaseConfigured,
+  verifyFirebaseIdToken,
+  type VerifiedFirebaseUser
+} from "./src/firebase-verify.js";
 import {
   generateCardMessage,
   GeminiNotConfiguredError,
@@ -12,6 +18,7 @@ import {
 } from "./src/gemini.js";
 import type {
   CardEmailTemplateInput,
+  DeliveryMode,
   EmailThemePalette,
   ErrorResponse,
   GenerateMessageRequest,
@@ -27,6 +34,7 @@ dotenv.config({ path: path.join(__dirname, ".env") });
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+const RESEND_API_ENDPOINT = "https://api.resend.com/emails";
 
 type SendCardHttpRequest = Request<Record<string, never>, SendCardResponse | ErrorResponse, SendCardRequest>;
 type GenerateMessageHttpRequest = Request<
@@ -45,21 +53,14 @@ type SmtpConfig = {
 };
 
 app.use(express.json({ limit: "1mb" }));
+app.use("/CCG images", express.static(path.join(__dirname, "CCG images")));
 
-// Allow static Live Server origins (e.g., port 5500/5501) to talk to the local email server.
-app.use((req: Request, res: Response, next: NextFunction): void => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  if (req.method === "OPTIONS") {
-    res.sendStatus(204);
-    return;
-  }
-  next();
-});
-
-const staticRoot = fs.existsSync(path.join(__dirname, "dist")) ? path.join(__dirname, "dist") : __dirname;
-app.use(express.static(staticRoot));
+function getResendConfig(): { apiKey: string; from: string } | null {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) return null;
+  const from = process.env.RESEND_FROM?.trim() || "onboarding@resend.dev";
+  return { apiKey, from };
+}
 
 function getSmtpConfig(): SmtpConfig | null {
   const host = process.env.SMTP_HOST?.trim();
@@ -80,12 +81,18 @@ function getSmtpConfig(): SmtpConfig | null {
   };
 }
 
-function hasSmtpConfig(): boolean {
-  return getSmtpConfig() !== null;
+function getActiveDeliveryMode(): DeliveryMode {
+  if (getResendConfig()) return "resend";
+  if (getSmtpConfig()) return "smtp";
+  return "ethereal";
 }
 
 function readString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function sanitizeHeaderText(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim();
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -99,6 +106,21 @@ function escapeHtml(value: unknown): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function extractBearerToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) return null;
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim() || null;
+}
+
+async function authenticateFirebaseRequest(req: Request): Promise<VerifiedFirebaseUser> {
+  const token = extractBearerToken(req);
+  if (!token) {
+    throw new FirebaseAuthVerificationError("Authentication required. Please sign in with your Google account.");
+  }
+  return verifyFirebaseIdToken(token);
 }
 
 function resolveCardImage(imagePath: unknown): string | null {
@@ -191,11 +213,29 @@ function buildCardEmailHtml({
 }
 
 app.get("/api/health", (_req: Request, res: Response<HealthResponse>): void => {
-  const smtpConfigured = hasSmtpConfig();
-  res.json({ ok: true, smtpConfigured, mode: smtpConfigured ? "smtp" : "ethereal" });
+  const authConfigured = isFirebaseConfigured();
+  const geminiStatus = getGeminiServiceStatus();
+  res.json({
+    ok: true,
+    authConfigured,
+    geminiConfigured: geminiStatus.configured,
+    geminiModel: geminiStatus.model,
+    deliveryMode: getActiveDeliveryMode()
+  });
 });
 
 app.post("/api/generate-message", async (req: GenerateMessageHttpRequest, res: Response<GenerateMessageResponse | ErrorResponse>) => {
+  try {
+    await authenticateFirebaseRequest(req);
+  } catch (error: unknown) {
+    if (error instanceof FirebaseAuthVerificationError) {
+      res.status(error.status).json({ ok: false, error: error.message });
+      return;
+    }
+    res.status(401).json({ ok: false, error: "Authentication failed." });
+    return;
+  }
+
   if (!getGeminiServiceStatus().configured) {
     res.status(503).json({ ok: false, error: "Gemini message generation is not configured. Set GEMINI_API_KEY on the server." });
     return;
@@ -215,12 +255,28 @@ app.post("/api/generate-message", async (req: GenerateMessageHttpRequest, res: R
 });
 
 app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCardResponse | ErrorResponse>) => {
+  let verifiedUser: VerifiedFirebaseUser;
+  try {
+    verifiedUser = await authenticateFirebaseRequest(req);
+  } catch (error: unknown) {
+    if (error instanceof FirebaseAuthVerificationError) {
+      res.status(error.status).json({ ok: false, error: error.message });
+      return;
+    }
+    res.status(401).json({ ok: false, error: "Authentication required." });
+    return;
+  }
+
   try {
     const body = req.body ?? {};
-    const toEmail = readString(body.toEmail);
-    const replyTo = readString(body.replyTo);
-    const subject = readString(body.subject);
-    const senderName = readString(body.senderName);
+    const toEmail = sanitizeHeaderText(readString(body.toEmail));
+    const requestedReplyTo = sanitizeHeaderText(readString(body.replyTo));
+    const replyToEmail =
+      requestedReplyTo && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedReplyTo)
+        ? requestedReplyTo
+        : verifiedUser.email;
+    const subject = sanitizeHeaderText(readString(body.subject));
+    const senderName = sanitizeHeaderText(readString(body.senderName) || verifiedUser.name || verifiedUser.email);
     const receiverName = readString(body.receiverName);
     const message = readString(body.message);
     const theme = readString(body.theme) || "classic";
@@ -235,9 +291,73 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
       return;
     }
 
+    const resolvedImg = resolveCardImage(body.imagePath);
+    const emailSubject = subject || `Merry Christmas, ${sanitizeHeaderText(receiverName)}! A card from ${senderName}`;
+    const textBody = `Merry Christmas, ${receiverName}!\n\n${message}\n\nWith love,\n${senderName}${shareUrl ? `\n\nOpen your interactive card: ${shareUrl}` : ""}`;
+    const html = buildCardEmailHtml({
+      senderName,
+      receiverName,
+      message,
+      theme,
+      hasAttachment: resolvedImg !== null,
+      shareUrl: shareUrl || undefined
+    });
+
+    const displayFromName = senderName.replace(/"/g, "");
+    const resend = getResendConfig();
+
+    if (resend) {
+      const fromAddress = resend.from.includes("<")
+        ? resend.from
+        : `"${displayFromName} via Holiday Card Studio" <${resend.from}>`;
+      const resendAttachments = resolvedImg
+        ? [
+            {
+              filename: path.basename(resolvedImg),
+              content: fs.readFileSync(resolvedImg).toString("base64"),
+              content_id: "card-artwork"
+            }
+          ]
+        : [];
+
+      const resendRes = await fetch(RESEND_API_ENDPOINT, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resend.apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [toEmail],
+          reply_to: replyToEmail,
+          subject: emailSubject,
+          html,
+          text: textBody,
+          ...(resendAttachments.length > 0 ? { attachments: resendAttachments } : {})
+        })
+      });
+
+      const resendPayload = (await resendRes.json().catch(() => ({}))) as { id?: string; message?: string };
+      if (!resendRes.ok) {
+        res.status(502).json({
+          ok: false,
+          error: resendPayload.message || `Resend email service returned HTTP ${resendRes.status}.`
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        mode: "resend",
+        messageId: resendPayload.id || "sent",
+        replyToEmail
+      });
+      return;
+    }
+
     const smtp = getSmtpConfig();
     let mode: "smtp" | "ethereal" = "smtp";
-    let fromAddress = smtp?.from || smtp?.user;
+    let fromAddress = `"${displayFromName} via Holiday Card Studio" <${smtp?.from || smtp?.user || ""}>`;
     let transporter: nodemailer.Transporter;
 
     if (smtp) {
@@ -256,49 +376,57 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
         secure: false,
         auth: { user: testAccount.user, pass: testAccount.pass }
       });
-      fromAddress = `"${senderName.replace(/"/g, "")}" <${testAccount.user}>`;
+      fromAddress = `"${displayFromName} via Holiday Card Studio" <${testAccount.user}>`;
     }
 
-    const resolvedImg = resolveCardImage(body.imagePath);
     const attachments = resolvedImg
       ? [{ filename: path.basename(resolvedImg), path: resolvedImg, cid: "card-artwork" }]
       : [];
-    const html = buildCardEmailHtml({
-      senderName,
-      receiverName,
-      message,
-      theme,
-      hasAttachment: attachments.length > 0,
-      shareUrl: shareUrl || undefined
-    });
 
-    const mailOptions: nodemailer.SendMailOptions = {
+    const info = await transporter.sendMail({
       from: fromAddress,
       to: toEmail,
-      subject: subject || `Merry Christmas, ${receiverName}! A card from ${senderName}`,
-      text: `Merry Christmas, ${receiverName}!\n\n${message}\n\nWith love,\n${senderName}${shareUrl ? `\n\nOpen your interactive card: ${shareUrl}` : ""}`,
+      replyTo: replyToEmail,
+      subject: emailSubject,
+      text: textBody,
       html,
       attachments
-    };
+    });
 
-    if (replyTo && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo)) {
-      mailOptions.replyTo = replyTo;
-    }
-
-    const info = await transporter.sendMail(mailOptions);
     const previewUrl = mode === "ethereal" ? nodemailer.getTestMessageUrl(info) : null;
-    res.json({ ok: true, mode, messageId: info.messageId, previewUrl });
+    res.json({
+      ok: true,
+      mode,
+      messageId: info.messageId,
+      replyToEmail,
+      previewUrl
+    });
   } catch (error: unknown) {
     console.error("Failed to send card email:", error);
-    res.status(500).json({ ok: false, error: errorMessage(error, "Failed to send email. Check your SMTP configuration.") });
+    res.status(500).json({ ok: false, error: errorMessage(error, "Failed to send card email.") });
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Christmas Card Generator running at http://localhost:${PORT}`);
-  console.log(
-    hasSmtpConfig()
-      ? "Email delivery: Real SMTP configured."
-      : "Email delivery: Ethereal preview mode (configure .env for real inbox delivery)."
-  );
-});
+async function startServer(): Promise<void> {
+  if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa"
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.join(__dirname, "dist");
+    app.use(express.static(distDir));
+    app.get("*", (_req: Request, res: Response): void => {
+      res.sendFile(path.join(distDir, "index.html"));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Christmas Card Generator running at http://0.0.0.0:${PORT}`);
+    console.log(`Email delivery mode: ${getActiveDeliveryMode()}`);
+  });
+}
+
+void startServer();

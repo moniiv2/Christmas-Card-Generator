@@ -12,22 +12,28 @@ export interface SendCardRequest {
   shareUrl?: unknown;
 }
 
+export type DeliveryMode = "resend" | "smtp" | "ethereal";
+
 export interface SendCardResponse {
   ok: true;
-  mode: "smtp" | "ethereal";
+  mode: DeliveryMode;
   messageId: string;
-  previewUrl: string | false | null;
+  replyToEmail: string;
+  previewUrl?: string | false | null;
 }
 
 export interface ErrorResponse {
   ok: false;
   error: string;
+  code?: string;
 }
 
 export interface HealthResponse {
   ok: true;
-  smtpConfigured: boolean;
-  mode: "smtp" | "ethereal";
+  authConfigured: boolean;
+  geminiConfigured: boolean;
+  geminiModel: string;
+  deliveryMode: DeliveryMode;
 }
 
 export interface GenerateMessageRequest {

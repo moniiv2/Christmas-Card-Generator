@@ -1,3 +1,4 @@
+import type { User } from "firebase/auth";
 import {
   cardDesigns,
   cardDesignMeta,
@@ -5,16 +6,32 @@ import {
   messagePresets,
   type ThemeId
 } from "./card-designs";
-import { getAuthServiceState, signInWithGoogle, signOutUser, subscribeToAuthState } from "./src/auth";
+import {
+  getAuthServiceState,
+  getFirebaseIdToken,
+  signInWithGoogle,
+  signOutUser,
+  subscribeToAuthState
+} from "./src/auth";
 import { generateCardMessage } from "./src/gemini-client";
 
 type CardType = "flip-card" | "horizontal-card";
 interface CardState { senderName: string; receiverName: string; message: string; cardType: CardType; theme: ThemeId; imageIndex: number; hasGenerated: boolean; }
-interface EmailJsConfig { serviceId: string; templateId: string; publicKey: string; }
-interface EmailPayload { toEmail: string; replyTo: string; subject: string; senderName: string; receiverName: string; message: string; cardType: CardType; theme: ThemeId; imagePath: string; shareUrl: string; }
-interface BackendHealth { ok: boolean; smtpConfigured?: boolean; [key: string]: unknown; }
-interface ApiResult { ok?: boolean; error?: string; previewUrl?: string; }
+interface ApiResult { ok?: boolean; error?: string; mode?: string; replyToEmail?: string; messageId?: string; previewUrl?: string | false | null; }
+interface HealthStatus { ok: boolean; deliveryMode?: "resend" | "smtp" | "ethereal"; }
 interface DecodedCard extends Omit<CardState, "hasGenerated"> {}
+interface PendingSendRequest {
+  toEmail: string;
+  replyTo: string;
+  subject: string;
+  senderName: string;
+  receiverName: string;
+  message: string;
+  cardType: CardType;
+  theme: ThemeId;
+  imagePath: string;
+  shareUrl: string;
+}
 type Toast = ((text: string) => void) & { timer?: ReturnType<typeof setTimeout> };
 
 function requiredElement<T extends HTMLElement>(id: string): T {
@@ -24,8 +41,6 @@ function requiredElement<T extends HTMLElement>(id: string): T {
 }
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null; }
 function isThemeId(value: unknown): value is ThemeId { return value === "classic" || value === "emerald" || value === "frost"; }
-
-const EMAILJS_STORAGE_KEY = "ccg_emailjs_config";
 
 const state: CardState = {
   senderName: "",
@@ -37,8 +52,11 @@ const state: CardState = {
   hasGenerated: false
 };
 
-let activeApiBase: string | null = null; // "" for same-origin, "http://localhost:3000" if cross-origin, or null
-let backendHealth: BackendHealth | null = null;
+let currentUser: User | null = null;
+let isCheckingAuth = true;
+let isReceiverMode = false;
+let pendingSendRequest: PendingSendRequest | null = null;
+let deliveryMode: "resend" | "smtp" | "ethereal" = "ethereal";
 
 /* ---------------- Utilities ---------------- */
 
@@ -435,6 +453,12 @@ function updateReadySummary() {
   summary.textContent = `${formatName} for ${state.receiverName} • ${artTitle}`;
 }
 
+function makeFallbackAvatar(nameOrEmail: string): string {
+  const initial = (nameOrEmail.trim()[0] || "G").toUpperCase();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="100%" height="100%" rx="32" fill="#991b1b"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#fffaf4" font-family="sans-serif" font-size="28" font-weight="700">${escapeHtml(initial)}</text></svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
 function setAuthStatus(text: string, statusState: "loading" | "ready" | "error" = "ready"): void {
   const status = document.getElementById("auth-status");
   if (!status) return;
@@ -442,51 +466,183 @@ function setAuthStatus(text: string, statusState: "loading" | "ready" | "error" 
   status.dataset.state = statusState;
 }
 
+function setGateFeedback(message: string | null): void {
+  const feedback = document.getElementById("auth-gate-feedback");
+  if (!feedback) return;
+  if (!message) {
+    feedback.classList.add("hidden");
+    feedback.textContent = "";
+    return;
+  }
+  feedback.textContent = message;
+  feedback.classList.remove("hidden");
+}
+
+function renderAuthView(): void {
+  const studioRoot = document.getElementById("studio-root");
+  const authLoading = document.getElementById("auth-loading");
+  const authGate = document.getElementById("auth-gate");
+  const studio = document.getElementById("studio");
+  const heroCtaLink = document.getElementById("hero-cta-link");
+  const heroUserPill = document.getElementById("hero-user-pill");
+  const heroSignInBtn = document.getElementById("auth-button");
+
+  if (studioRoot) {
+    studioRoot.classList.toggle("hidden", isReceiverMode);
+  }
+  if (!isReceiverMode) {
+    authLoading?.classList.toggle("hidden", !isCheckingAuth);
+    authGate?.classList.toggle("hidden", isCheckingAuth || currentUser !== null);
+    studio?.classList.toggle("hidden", isCheckingAuth || currentUser === null);
+  }
+
+  if (heroCtaLink instanceof HTMLAnchorElement) {
+    heroCtaLink.href = currentUser ? "#studio" : "#auth-gate";
+  }
+
+  if (currentUser) {
+    const displayName = currentUser.displayName || currentUser.email || "Google User";
+    const email = currentUser.email || "";
+    const avatarUrl = currentUser.photoURL || makeFallbackAvatar(displayName);
+
+    heroUserPill?.classList.remove("hidden");
+    heroSignInBtn?.classList.add("hidden");
+
+    const heroAvatar = document.getElementById("hero-user-avatar");
+    const heroName = document.getElementById("hero-user-name");
+    const heroEmail = document.getElementById("hero-user-email");
+    if (heroAvatar instanceof HTMLImageElement) {
+      heroAvatar.src = avatarUrl;
+      heroAvatar.alt = `${displayName} profile picture`;
+    }
+    if (heroName) heroName.textContent = displayName;
+    if (heroEmail) heroEmail.textContent = email;
+
+    const studioAvatar = document.getElementById("studio-user-avatar");
+    const studioName = document.getElementById("studio-user-name");
+    const studioEmail = document.getElementById("studio-user-email");
+    if (studioAvatar instanceof HTMLImageElement) {
+      studioAvatar.src = avatarUrl;
+      studioAvatar.alt = `${displayName} profile picture`;
+    }
+    if (studioName) studioName.textContent = displayName;
+    if (studioEmail) studioEmail.textContent = email;
+
+    const modalAvatar = document.getElementById("modal-sender-avatar");
+    const modalEmail = document.getElementById("modal-sender-email");
+    if (modalAvatar instanceof HTMLImageElement) {
+      modalAvatar.src = avatarUrl;
+      modalAvatar.alt = `${displayName} profile picture`;
+    }
+    if (modalEmail) modalEmail.textContent = email || displayName;
+
+    const senderEl = document.getElementById("sender-name");
+    if (senderEl instanceof HTMLInputElement && !senderEl.value.trim() && currentUser.displayName) {
+      senderEl.value = currentUser.displayName.slice(0, 40);
+      state.senderName = senderEl.value;
+    }
+
+    setAuthStatus(`Signed in as ${email || displayName}`, "ready");
+    setGateFeedback(null);
+    updateDeliveryBanner();
+  } else {
+    heroUserPill?.classList.add("hidden");
+    if (isCheckingAuth) {
+      heroSignInBtn?.classList.add("hidden");
+      setAuthStatus("Checking sign-in status…", "loading");
+    } else {
+      heroSignInBtn?.classList.remove("hidden");
+      setAuthStatus("Sign in with Google to create & send cards.", "ready");
+    }
+  }
+}
+
+async function handleGoogleSignInClick(): Promise<void> {
+  const heroBtn = document.getElementById("auth-button");
+  const gateBtn = document.getElementById("gate-signin-btn");
+  [heroBtn, gateBtn].forEach((btn) => {
+    if (btn instanceof HTMLButtonElement) {
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+    }
+  });
+  setAuthStatus("Opening Google sign-in…", "loading");
+  setGateFeedback(null);
+
+  const result = await signInWithGoogle();
+
+  [heroBtn, gateBtn].forEach((btn) => {
+    if (btn instanceof HTMLButtonElement) {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+    }
+  });
+
+  if (result.error) {
+    setAuthStatus(result.error, result.cancelled ? "ready" : "error");
+    setGateFeedback(result.error);
+    return;
+  }
+
+  if (result.user) {
+    showToast(`Signed in as ${result.user.displayName || result.user.email}`);
+  }
+}
+
+async function handleSignOutClick(): Promise<void> {
+  const result = await signOutUser();
+  if (result.error) {
+    showToast(result.error);
+    return;
+  }
+  closeEmailModal();
+  showToast("Signed out.");
+}
+
 function initAuthControls(): void {
-  const authButton = document.getElementById("auth-button");
-  if (!(authButton instanceof HTMLButtonElement)) return;
+  const heroSignInBtn = document.getElementById("auth-button");
+  const gateSignInBtn = document.getElementById("gate-signin-btn");
+  const heroSignOutBtn = document.getElementById("hero-signout-btn");
+  const studioSignOutBtn = document.getElementById("studio-signout-btn");
 
   const serviceState = getAuthServiceState();
   if (!serviceState.configured) {
-    authButton.disabled = true;
-    authButton.textContent = "Google sign-in unavailable";
-    authButton.setAttribute("aria-label", serviceState.error || "Google sign-in is unavailable");
+    isCheckingAuth = false;
+    renderAuthView();
+    if (heroSignInBtn instanceof HTMLButtonElement) heroSignInBtn.disabled = true;
+    if (gateSignInBtn instanceof HTMLButtonElement) gateSignInBtn.disabled = true;
     setAuthStatus(serviceState.error || "Google sign-in is not configured.", "error");
+    setGateFeedback(serviceState.error || "Google sign-in is not configured.");
     return;
   }
 
-  authButton.disabled = true;
-  authButton.textContent = "Checking sign-in…";
-  authButton.setAttribute("aria-label", "Checking Google sign-in status");
-  setAuthStatus("Checking sign-in status…", "loading");
+  renderAuthView();
 
-  let signedIn = false;
   const subscription = subscribeToAuthState((user) => {
-    signedIn = user !== null;
-    authButton.disabled = false;
-    authButton.textContent = signedIn ? "Sign out" : "Sign in with Google";
-    authButton.setAttribute("aria-label", signedIn ? `Sign out ${user?.displayName || user?.email || "of Google"}` : "Sign in with Google");
-    setAuthStatus(signedIn ? `Signed in as ${user?.displayName || user?.email || "Google user"}.` : "Not signed in.");
+    currentUser = user;
+    isCheckingAuth = false;
+    renderAuthView();
   });
 
   if (!subscription.configured) {
-    authButton.disabled = true;
-    authButton.textContent = "Google sign-in unavailable";
+    isCheckingAuth = false;
+    renderAuthView();
     setAuthStatus(subscription.error || "Google sign-in is unavailable.", "error");
+    setGateFeedback(subscription.error || "Google sign-in is unavailable.");
     return;
   }
 
-  authButton.addEventListener("click", async () => {
-    authButton.disabled = true;
-    authButton.setAttribute("aria-busy", "true");
-    authButton.textContent = signedIn ? "Signing out…" : "Signing in…";
-    setAuthStatus(signedIn ? "Signing out…" : "Opening Google sign-in…", "loading");
-    const result = signedIn ? await signOutUser() : await signInWithGoogle();
-    authButton.removeAttribute("aria-busy");
-    if (result.error) {
-      authButton.disabled = false;
-      setAuthStatus(result.error, "error");
-    }
+  heroSignInBtn?.addEventListener("click", () => {
+    void handleGoogleSignInClick();
+  });
+  gateSignInBtn?.addEventListener("click", () => {
+    void handleGoogleSignInClick();
+  });
+  heroSignOutBtn?.addEventListener("click", () => {
+    void handleSignOutClick();
+  });
+  studioSignOutBtn?.addEventListener("click", () => {
+    void handleSignOutClick();
   });
 }
 
@@ -552,164 +708,107 @@ function generateCard(): void {
   }
 }
 
-/* ---------------- Email Detection & Sending ---------------- */
+/* ---------------- Email Delivery ---------------- */
 
-function loadEmailJsConfig(): EmailJsConfig | null {
+async function refreshDeliveryStatus(): Promise<void> {
   try {
-    const raw = localStorage.getItem(EMAILJS_STORAGE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (!isRecord(parsed) || typeof parsed.serviceId !== "string" || typeof parsed.templateId !== "string" || typeof parsed.publicKey !== "string") return null;
-    return { serviceId: parsed.serviceId, templateId: parsed.templateId, publicKey: parsed.publicKey };
-  } catch {
-    return null;
-  }
-}
-
-async function detectEmailBackend() {
-  const candidates = [""];
-  if (window.location.origin !== "http://localhost:3000" && window.location.protocol !== "file:") {
-    candidates.push("http://localhost:3000");
-  }
-
-  for (const base of candidates) {
-    try {
-      const res = await fetch(`${base}/api/health`, { method: "GET" });
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.ok) {
-          activeApiBase = base;
-          backendHealth = data;
-          return;
-        }
+    const res = await fetch("/api/health");
+    if (res.ok) {
+      const data = (await res.json()) as HealthStatus;
+      if (data.deliveryMode === "resend" || data.deliveryMode === "smtp" || data.deliveryMode === "ethereal") {
+        deliveryMode = data.deliveryMode;
       }
-    } catch {
-      // Try next candidate
     }
+  } catch {
+    // Keep existing deliveryMode
   }
-  activeApiBase = null;
-  backendHealth = null;
+  updateDeliveryBanner();
 }
 
 function updateDeliveryBanner(): void {
   const banner = document.getElementById("delivery-status-banner");
-  const drawer = document.getElementById("emailjs-drawer");
+  const submitBtn = document.getElementById("send-email-submit");
   if (!banner) return;
 
-  const emailJs = loadEmailJsConfig();
   banner.classList.remove("is-ready", "is-info");
+  const email = currentUser?.email || "your Google email";
 
-  if (backendHealth) {
-    if (backendHealth.smtpConfigured) {
-      banner.classList.add("is-ready");
-      banner.textContent = "Direct Email Server Ready — sends straight to the receiver's inbox.";
-    } else {
-      banner.classList.add("is-info");
-      banner.textContent =
-        "Local Email Server Ready (Test Preview Mode) — generates a real deliverable email preview link. Add SMTP details in .env for live inbox delivery.";
-    }
-    if (drawer instanceof HTMLDetailsElement) drawer.open = false;
-  } else if (emailJs && emailJs.serviceId && emailJs.templateId && emailJs.publicKey) {
+  if (!currentUser) {
+    banner.textContent = "Please sign in with Google to send cards.";
+    if (submitBtn instanceof HTMLButtonElement) submitBtn.disabled = true;
+    return;
+  }
+
+  if (submitBtn instanceof HTMLButtonElement) submitBtn.disabled = false;
+
+  if (deliveryMode === "resend" || deliveryMode === "smtp") {
     banner.classList.add("is-ready");
-    banner.textContent = "EmailJS browser delivery is configured and ready to send.";
+    banner.textContent = `Direct Email Delivery Ready — sends with Reply-To set to ${email}.`;
   } else {
-    banner.textContent =
-      "Static mode detected. Start the Node server (npm start) for direct email delivery, configure EmailJS below, or use 'Open in Mail App'.";
+    banner.classList.add("is-info");
+    banner.textContent = `Preview Delivery Mode Ready — generates a real email preview link with Reply-To set to ${email}. Add RESEND_API_KEY or SMTP secrets for live inbox delivery.`;
   }
 }
 
-async function openEmailModal(): Promise<void> {
+function hideSendConfirmation(): void {
+  pendingSendRequest = null;
+  document.getElementById("send-confirm-box")?.classList.add("hidden");
+  document.getElementById("send-email-submit")?.classList.remove("hidden");
+}
+
+function openEmailModal(): void {
+  if (!currentUser) {
+    showToast("Please sign in with your Google account first.");
+    return;
+  }
   if (!state.hasGenerated && !validateStep1()) return;
   if (!state.hasGenerated) generateCard();
 
   const modal = requiredElement<HTMLElement>("email-modal");
   const subjectInput = requiredElement<HTMLInputElement>("email-subject");
+  const replyToInput = requiredElement<HTMLInputElement>("email-reply-to");
   const feedback = requiredElement<HTMLElement>("email-feedback");
 
-  if (subjectInput) {
-    subjectInput.value = `Merry Christmas, ${state.receiverName}! A card from ${state.senderName}`;
+  subjectInput.value = `Merry Christmas, ${state.receiverName}! A card from ${state.senderName}`;
+  if (!replyToInput.value.trim() && currentUser.email) {
+    replyToInput.value = currentUser.email;
   }
-  if (feedback) {
-    feedback.className = "email-feedback hidden";
-    feedback.innerHTML = "";
-  }
+  feedback.className = "email-feedback hidden";
+  feedback.innerHTML = "";
 
-  const saved = loadEmailJsConfig();
-  if (saved) {
-    requiredElement<HTMLInputElement>("emailjs-service").value = saved.serviceId || "";
-    requiredElement<HTMLInputElement>("emailjs-template").value = saved.templateId || "";
-    requiredElement<HTMLInputElement>("emailjs-public-key").value = saved.publicKey || "";
-  }
-
-  modal.classList.remove("hidden");
-  await detectEmailBackend();
+  hideSendConfirmation();
   updateDeliveryBanner();
-  requiredElement<HTMLInputElement>("email-to")?.focus();
+  modal.classList.remove("hidden");
+  void refreshDeliveryStatus();
+  requiredElement<HTMLInputElement>("email-to").focus();
 }
 
 function closeEmailModal(): void {
+  hideSendConfirmation();
   requiredElement<HTMLElement>("email-modal")?.classList.add("hidden");
 }
 
-function openMailAppFallback(): void {
-  const toEmail = requiredElement<HTMLInputElement>("email-to").value.trim();
-  const subject =
-    requiredElement<HTMLInputElement>("email-subject").value.trim() ||
-    `Merry Christmas, ${state.receiverName}!`;
-  const shareUrl = buildShareUrl(state);
-  const body = [
-    `Merry Christmas, ${state.receiverName}!`,
-    "",
-    state.message,
-    "",
-    `With love,\n${state.senderName}`,
-    "",
-    `Open your interactive Christmas card here:\n${shareUrl}`
-  ].join("\n");
-
-  const mailtoUrl = `mailto:${encodeURIComponent(toEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  window.location.href = mailtoUrl;
-}
-
-async function sendViaEmailJs(config: EmailJsConfig, payload: EmailPayload): Promise<void> {
-  const res = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      service_id: config.serviceId,
-      template_id: config.templateId,
-      user_id: config.publicKey,
-      template_params: {
-        to_email: payload.toEmail,
-        reply_to: payload.replyTo || "",
-        subject: payload.subject,
-        from_name: payload.senderName,
-        to_name: payload.receiverName,
-        message: payload.message,
-        card_url: payload.shareUrl
-      }
-    })
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(errText || "EmailJS rejected the request.");
-  }
-}
-
-async function handleSendEmailSubmit(event: SubmitEvent): Promise<void> {
+function handleSendEmailSubmit(event: SubmitEvent): void {
   event.preventDefault();
-  const toEmail = requiredElement<HTMLInputElement>("email-to").value.trim();
-  const replyTo = requiredElement<HTMLInputElement>("email-reply-to").value.trim();
-  const subject = requiredElement<HTMLInputElement>("email-subject").value.trim();
-  const feedback = requiredElement<HTMLElement>("email-feedback");
-  const submitBtn = requiredElement<HTMLButtonElement>("send-email-submit");
-
-  if (!toEmail) {
-    showToast("Please enter the receiver's email address.");
+  if (!currentUser) {
+    showToast("Please sign in with Google first.");
     return;
   }
 
-  const shareUrl = buildShareUrl(state);
-  const payload = {
+  const toEmail = requiredElement<HTMLInputElement>("email-to").value.trim();
+  const replyTo = requiredElement<HTMLInputElement>("email-reply-to").value.trim();
+  const subject =
+    requiredElement<HTMLInputElement>("email-subject").value.trim() ||
+    `Merry Christmas, ${state.receiverName}! A card from ${state.senderName}`;
+  const feedback = requiredElement<HTMLElement>("email-feedback");
+
+  if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+    showToast("Please enter a valid receiver email address.");
+    requiredElement<HTMLInputElement>("email-to").focus();
+    return;
+  }
+
+  pendingSendRequest = {
     toEmail,
     replyTo,
     subject,
@@ -719,62 +818,76 @@ async function handleSendEmailSubmit(event: SubmitEvent): Promise<void> {
     cardType: state.cardType,
     theme: state.theme,
     imagePath: getCardImageSrc(state.imageIndex),
-    shareUrl
+    shareUrl: buildShareUrl(state)
   };
 
-  submitBtn.disabled = true;
-  const originalBtnHtml = submitBtn.innerHTML;
-  submitBtn.textContent = "Sending...";
+  const replyDisplay = replyTo || currentUser.email || "your email";
+  feedback.className = "email-feedback hidden";
+  const summaryEl = requiredElement<HTMLElement>("send-confirm-summary");
+  summaryEl.textContent = `Send this Christmas card to ${toEmail} (Reply-To: ${replyDisplay}) with subject "${subject}"?`;
+  requiredElement<HTMLElement>("send-confirm-box").classList.remove("hidden");
+  requiredElement<HTMLElement>("send-email-submit").classList.add("hidden");
+}
+
+async function executeConfirmedEmailSend(): Promise<void> {
+  if (!pendingSendRequest || !currentUser) return;
+
+  const payload = pendingSendRequest;
+  const feedback = requiredElement<HTMLElement>("email-feedback");
+  const confirmBtn = requiredElement<HTMLButtonElement>("confirm-send-email-btn");
+  const cancelBtn = requiredElement<HTMLButtonElement>("cancel-send-email-btn");
+
+  const idToken = await getFirebaseIdToken();
+  if (!idToken) {
+    feedback.className = "email-feedback is-error";
+    feedback.textContent = "Your Google sign-in session expired. Please sign in again.";
+    hideSendConfirmation();
+    return;
+  }
+
+  confirmBtn.disabled = true;
+  cancelBtn.disabled = true;
+  confirmBtn.textContent = "Sending…";
   feedback.className = "email-feedback hidden";
 
   try {
-    if (activeApiBase !== null) {
-      const res = await fetch(`${activeApiBase}/api/send-card`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const rawResult: unknown = await res.json();
-      const result: ApiResult = isRecord(rawResult) ? rawResult as ApiResult : {};
-      if (!res.ok || !result.ok) {
-        throw new Error(result.error || "Email server error.");
-      }
+    const res = await fetch("/api/send-card", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`
+      },
+      body: JSON.stringify(payload)
+    });
 
-      feedback.className = "email-feedback is-success";
-      if (result.previewUrl) {
-        feedback.innerHTML = `
-          <strong>Test email delivered!</strong> Sent to Ethereal preview inbox for <code>${escapeHtml(toEmail)}</code>.<br>
-          <a href="${escapeHtml(result.previewUrl)}" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:700;">
-            View Delivered Email Preview &rarr;
-          </a>
-        `;
-      } else {
-        feedback.innerHTML = `<strong>Card sent!</strong> Your Christmas card was emailed to <code>${escapeHtml(toEmail)}</code>.`;
-      }
-      showToast("Card emailed!");
-      return;
+    const rawResult: unknown = await res.json().catch(() => ({}));
+    const result: ApiResult = isRecord(rawResult) ? (rawResult as ApiResult) : {};
+
+    if (!res.ok || !result.ok) {
+      throw new Error(result.error || "Could not send card email.");
     }
 
-    const emailJs = loadEmailJsConfig();
-    if (emailJs && emailJs.serviceId && emailJs.templateId && emailJs.publicKey) {
-      await sendViaEmailJs(emailJs, payload);
-      feedback.className = "email-feedback is-success";
-      feedback.innerHTML = `<strong>Card sent via EmailJS!</strong> Delivered to <code>${escapeHtml(toEmail)}</code>.`;
-      showToast("Card emailed!");
-      return;
+    feedback.className = "email-feedback is-success";
+    if (result.previewUrl) {
+      feedback.innerHTML = `
+        <strong>Test email delivered!</strong> Sent to Ethereal preview inbox for <code>${escapeHtml(payload.toEmail)}</code> (Reply-To: <code>${escapeHtml(result.replyToEmail || currentUser.email || "")}</code>).<br>
+        <a href="${escapeHtml(result.previewUrl)}" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:700;">
+          View Delivered Email Preview &rarr;
+        </a>
+      `;
+    } else {
+      feedback.innerHTML = `<strong>Card sent!</strong> Delivered to <code>${escapeHtml(payload.toEmail)}</code> with Reply-To set to <code>${escapeHtml(result.replyToEmail || currentUser.email || "")}</code>.`;
     }
-
-    // No server and no EmailJS -> guide and trigger mailto
-    feedback.className = "email-feedback is-error";
-    feedback.innerHTML =
-      "No active email server or EmailJS keys detected. Opening your mail app or configure EmailJS above / run <code>npm start</code>.";
-    openMailAppFallback();
+    hideSendConfirmation();
+    showToast("Card emailed!");
   } catch (err) {
     feedback.className = "email-feedback is-error";
     feedback.textContent = err instanceof Error ? err.message : "Failed to send email.";
+    hideSendConfirmation();
   } finally {
-    submitBtn.disabled = false;
-    submitBtn.innerHTML = originalBtnHtml;
+    confirmBtn.disabled = false;
+    cancelBtn.disabled = false;
+    confirmBtn.textContent = "Confirm & Send";
   }
 }
 
@@ -788,14 +901,14 @@ function initReceiverModeIfPresent(): boolean {
   const decoded = decodeCardPayload(token);
   if (!decoded) return false;
 
-  const studio = document.getElementById("studio");
+  isReceiverMode = true;
   const receiverView = document.getElementById("receiver-view");
   const envelope = document.getElementById("receiver-envelope");
   const revealed = document.getElementById("receiver-revealed");
   const stage = requiredElement<HTMLElement>("receiver-card-stage");
   const flipBtn = document.getElementById("receiver-flip-btn");
 
-  studio?.classList.add("hidden");
+  renderAuthView();
   receiverView?.classList.remove("hidden");
 
   requiredElement<HTMLElement>("envelope-receiver-name").textContent = decoded.receiverName;
@@ -823,9 +936,10 @@ function initReceiverModeIfPresent(): boolean {
     const cleanUrl = new URL(window.location.href);
     cleanUrl.search = "";
     window.history.replaceState({}, "", cleanUrl.toString());
+    isReceiverMode = false;
     receiverView?.classList.add("hidden");
-    studio?.classList.remove("hidden");
-    studio?.scrollIntoView({ behavior: "smooth" });
+    renderAuthView();
+    document.getElementById("studio-root")?.scrollIntoView({ behavior: "smooth" });
   });
 
   receiverView?.scrollIntoView({ behavior: "smooth" });
@@ -928,12 +1042,12 @@ function resetAll(): void {
 /* ---------------- Boot ---------------- */
 
 function init(): void {
+  initReceiverModeIfPresent();
   populatePresets();
   populateThemes();
   populateArtworkGrid();
   initSnowfall();
   initAuthControls();
-  detectEmailBackend();
 
   const senderEl = requiredElement<HTMLInputElement>("sender-name");
   const receiverEl = requiredElement<HTMLInputElement>("receiver-name");
@@ -1030,22 +1144,14 @@ function init(): void {
     if (event.key === "Escape") closeEmailModal();
   });
 
-  document.getElementById("save-emailjs-btn")?.addEventListener("click", () => {
-    const serviceId = requiredElement<HTMLInputElement>("emailjs-service").value.trim();
-    const templateId = requiredElement<HTMLInputElement>("emailjs-template").value.trim();
-    const publicKey = requiredElement<HTMLInputElement>("emailjs-public-key").value.trim();
-    localStorage.setItem(EMAILJS_STORAGE_KEY, JSON.stringify({ serviceId, templateId, publicKey }));
-    updateDeliveryBanner();
-    showToast("EmailJS configuration saved!");
-  });
-
-  document.getElementById("mailto-fallback-btn")?.addEventListener("click", openMailAppFallback);
   document.getElementById("send-email-form")?.addEventListener("submit", handleSendEmailSubmit);
+  document.getElementById("cancel-send-email-btn")?.addEventListener("click", hideSendConfirmation);
+  document.getElementById("confirm-send-email-btn")?.addEventListener("click", () => {
+    void executeConfirmedEmailSend();
+  });
 
   document.getElementById("reset-wizard-btn")?.addEventListener("click", resetAll);
   document.getElementById("reset-all-btn")?.addEventListener("click", resetAll);
-
-  initReceiverModeIfPresent();
 }
 
 init();

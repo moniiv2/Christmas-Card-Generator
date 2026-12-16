@@ -1,0 +1,6 @@
+{
+  "name": "Holiday Card Studio",
+  "description": "Craft a heartfelt interactive Christmas card in seconds — choose festive artwork, personalize your greeting, and deliver it straight to your loved one's inbox.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
