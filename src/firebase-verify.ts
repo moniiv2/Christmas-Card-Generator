@@ -32,7 +32,8 @@ interface CertCache {
 let certCache: CertCache | null = null;
 
 function getFirebaseProjectId(): string | null {
-  const envProjectId = process.env.VITE_FIREBASE_PROJECT_ID?.trim();
+  const envProjectId =
+    process.env.FIREBASE_PROJECT_ID?.trim() || process.env.VITE_FIREBASE_PROJECT_ID?.trim();
   if (envProjectId) {
     return envProjectId;
   }

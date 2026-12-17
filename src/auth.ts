@@ -32,20 +32,55 @@ export interface AuthSubscriptionResult {
 }
 
 const UNCONFIGURED_MESSAGE =
-  "Firebase authentication is not configured. Check firebase-applet-config.json before signing in.";
+  "Firebase authentication is not configured. Check firebase-applet-config.json or VITE_FIREBASE_* environment variables before signing in.";
 
-function readConfig(): FirebaseOptions | null {
-  const envValues = {
-    apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim(),
-    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim(),
-    projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim(),
+interface ResolvedAuthConfig {
+  options: FirebaseOptions;
+  source: "env" | "applet-config";
+}
+
+let lastConfigError: string | null = null;
+
+function readConfig(): ResolvedAuthConfig | null {
+  lastConfigError = null;
+
+  const envRequired = {
+    VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY?.trim(),
+    VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim(),
+    VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim(),
+    VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID?.trim()
+  };
+  const envOptional = {
     storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim(),
-    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim(),
-    appId: import.meta.env.VITE_FIREBASE_APP_ID?.trim()
+    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim()
   };
 
-  if (Object.values(envValues).every((v) => typeof v === "string" && v.length > 0)) {
-    return envValues as FirebaseOptions;
+  const anyEnvProvided =
+    Object.values(envRequired).some((v) => typeof v === "string" && v.length > 0) ||
+    Object.values(envOptional).some((v) => typeof v === "string" && v.length > 0);
+
+  if (anyEnvProvided) {
+    const missingRequired = Object.entries(envRequired)
+      .filter(([, value]) => typeof value !== "string" || value.length === 0)
+      .map(([key]) => key);
+
+    if (missingRequired.length > 0) {
+      lastConfigError = `Incomplete Firebase environment configuration (missing ${missingRequired.join(", ")}). Provide all 4 required VITE_FIREBASE_* variables or remove partial overrides to use firebase-applet-config.json.`;
+      console.error("[Auth Config]", lastConfigError);
+      return null;
+    }
+
+    return {
+      source: "env",
+      options: {
+        apiKey: envRequired.VITE_FIREBASE_API_KEY!,
+        authDomain: envRequired.VITE_FIREBASE_AUTH_DOMAIN!,
+        projectId: envRequired.VITE_FIREBASE_PROJECT_ID!,
+        appId: envRequired.VITE_FIREBASE_APP_ID!,
+        ...(envOptional.storageBucket ? { storageBucket: envOptional.storageBucket } : {}),
+        ...(envOptional.messagingSenderId ? { messagingSenderId: envOptional.messagingSenderId } : {})
+      }
+    };
   }
 
   if (
@@ -60,12 +95,15 @@ function readConfig(): FirebaseOptions | null {
     firebaseAppletConfig.appId.trim()
   ) {
     return {
-      apiKey: firebaseAppletConfig.apiKey,
-      authDomain: firebaseAppletConfig.authDomain,
-      projectId: firebaseAppletConfig.projectId,
-      storageBucket: firebaseAppletConfig.storageBucket,
-      messagingSenderId: firebaseAppletConfig.messagingSenderId,
-      appId: firebaseAppletConfig.appId
+      source: "applet-config",
+      options: {
+        apiKey: firebaseAppletConfig.apiKey,
+        authDomain: firebaseAppletConfig.authDomain,
+        projectId: firebaseAppletConfig.projectId,
+        storageBucket: firebaseAppletConfig.storageBucket,
+        messagingSenderId: firebaseAppletConfig.messagingSenderId,
+        appId: firebaseAppletConfig.appId
+      }
     };
   }
 
@@ -74,16 +112,21 @@ function readConfig(): FirebaseOptions | null {
 
 let firebaseApp: FirebaseApp | null = null;
 let firebaseAuth: Auth | null = null;
+let activeProjectId: string | null = null;
+let activeAuthDomain: string | null = null;
 let persistenceInitialized = false;
 
 function getAuthInstance(): Auth | null {
-  const config = readConfig();
-  if (!config) {
+  const resolved = readConfig();
+  if (!resolved) {
     return null;
   }
 
+  activeProjectId = resolved.options.projectId ?? null;
+  activeAuthDomain = resolved.options.authDomain ?? null;
+
   if (!firebaseApp) {
-    firebaseApp = getApps()[0] ?? initializeApp(config);
+    firebaseApp = getApps()[0] ?? initializeApp(resolved.options);
   }
   if (!firebaseAuth) {
     firebaseAuth = getAuth(firebaseApp);
@@ -108,11 +151,22 @@ function formatAuthError(error: unknown, fallback: string): { message: string; c
         return { message: "Your browser blocked the Google pop-up window. Please allow pop-ups for this site and try again.", cancelled: false };
       case "auth/network-request-failed":
         return { message: "Network error while contacting Google. Check your connection and try again.", cancelled: false };
-      case "auth/unauthorized-domain":
+      case "auth/unauthorized-domain": {
+        const hostname = typeof window !== "undefined" ? window.location.hostname : "this domain";
+        const origin = typeof window !== "undefined" ? window.location.origin : "";
+        const projectHint = activeProjectId || "the configured Firebase project";
+        console.error("[Firebase Auth] Unauthorized domain rejected:", {
+          code,
+          rejectedHostname: hostname,
+          origin,
+          projectId: activeProjectId,
+          authDomain: activeAuthDomain
+        });
         return {
-          message: "This domain is not yet allowlisted in Firebase Authentication Authorized Domains.",
+          message: `Domain "${hostname}" is not yet allowlisted in Firebase Authentication Authorized Domains for project "${projectHint}".`,
           cancelled: false
         };
+      }
       default:
         break;
     }
@@ -126,7 +180,7 @@ function formatAuthError(error: unknown, fallback: string): { message: string; c
 export function getAuthServiceState(): AuthServiceState {
   return getAuthInstance()
     ? { configured: true }
-    : { configured: false, error: UNCONFIGURED_MESSAGE };
+    : { configured: false, error: lastConfigError || UNCONFIGURED_MESSAGE };
 }
 
 export function getCurrentUser(): User | null {
