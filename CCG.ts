@@ -68,7 +68,7 @@ interface PendingSendRequest {
   customCoverDataUrl?: string;
   shareUrl: string;
 }
-type Toast = ((text: string) => void) & { timer?: ReturnType<typeof setTimeout> };
+type Toast = ((text: string, durationMs?: number) => void) & { timer?: ReturnType<typeof setTimeout> };
 
 function requiredElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -98,6 +98,9 @@ let currentUser: User | null = null;
 let isCheckingAuth = true;
 let isReceiverMode = false;
 let pendingSendRequest: PendingSendRequest | null = null;
+let isSendingEmail = false;
+let postSendResetTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingPostSendReset: (() => void) | null = null;
 let deliveryMode: "resend" | "smtp" | "ethereal" = "ethereal";
 
 /* ---------------- Utilities ---------------- */
@@ -111,7 +114,7 @@ function escapeHtml(value: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
-const showToast: Toast = (text: string): void => {
+const showToast: Toast = (text: string, durationMs = 2800): void => {
   const toast = document.getElementById("toast");
   if (!toast) return;
   toast.textContent = text;
@@ -119,7 +122,7 @@ const showToast: Toast = (text: string): void => {
   clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => {
     toast.classList.add("hidden");
-  }, 2800);
+  }, durationMs);
 };
 
 let activeScrollAnimationId: number | null = null;
@@ -1219,7 +1222,21 @@ function hideSendConfirmation(): void {
   document.getElementById("send-email-submit")?.classList.remove("hidden");
 }
 
+function clearPendingPostSendReset(): void {
+  if (postSendResetTimer !== null) {
+    clearTimeout(postSendResetTimer);
+    postSendResetTimer = null;
+  }
+  pendingPostSendReset = null;
+}
+
 function openEmailModal(): void {
+  if (isSendingEmail) return;
+  if (pendingPostSendReset) {
+    const flush = pendingPostSendReset;
+    clearPendingPostSendReset();
+    flush();
+  }
   if (!currentUser) {
     showToast("Please sign in with your Google account first.");
     return;
@@ -1253,12 +1270,20 @@ function openEmailModal(): void {
 }
 
 function closeEmailModal(): void {
+  if (isSendingEmail) return;
+  if (pendingPostSendReset) {
+    const flush = pendingPostSendReset;
+    clearPendingPostSendReset();
+    flush();
+    return;
+  }
   hideSendConfirmation();
   requiredElement<HTMLElement>("email-modal").classList.add("hidden");
 }
 
 async function handleSendEmailSubmit(event: SubmitEvent): Promise<void> {
   event.preventDefault();
+  if (isSendingEmail || postSendResetTimer !== null) return;
   if (!currentUser) {
     showToast("Please sign in with Google first.");
     return;
@@ -1328,27 +1353,35 @@ async function handleSendEmailSubmit(event: SubmitEvent): Promise<void> {
 }
 
 async function executeConfirmedEmailSend(): Promise<void> {
-  if (!pendingSendRequest || !currentUser) return;
+  if (isSendingEmail || postSendResetTimer !== null || !pendingSendRequest || !currentUser) return;
 
   const payload = pendingSendRequest;
   const feedback = requiredElement<HTMLElement>("email-feedback");
   const confirmBtn = requiredElement<HTMLButtonElement>("confirm-send-email-btn");
   const cancelBtn = requiredElement<HTMLButtonElement>("cancel-send-email-btn");
+  const closeModalBtn = document.getElementById("close-email-modal");
+  const sendSubmitBtn = document.getElementById("send-email-submit");
 
-  const idToken = await getFirebaseIdToken();
-  if (!idToken) {
-    feedback.className = "email-feedback is-error";
-    feedback.textContent = "Your Google sign-in session expired. Please sign in again.";
-    hideSendConfirmation();
-    return;
-  }
-
+  isSendingEmail = true;
   confirmBtn.disabled = true;
   cancelBtn.disabled = true;
   confirmBtn.textContent = "Sending…";
+  confirmBtn.setAttribute("aria-busy", "true");
+  if (closeModalBtn instanceof HTMLButtonElement) closeModalBtn.disabled = true;
+  if (sendSubmitBtn instanceof HTMLButtonElement) sendSubmitBtn.disabled = true;
   feedback.className = "email-feedback hidden";
 
+  let sendSucceeded = false;
+
   try {
+    const idToken = await getFirebaseIdToken();
+    if (!idToken) {
+      feedback.className = "email-feedback is-error";
+      feedback.textContent = "Your Google sign-in session expired. Please sign in again.";
+      hideSendConfirmation();
+      return;
+    }
+
     const res = await fetch("/api/send-card", {
       method: "POST",
       headers: {
@@ -1365,27 +1398,51 @@ async function executeConfirmedEmailSend(): Promise<void> {
       throw new Error(result.error || "Could not send card email.");
     }
 
+    sendSucceeded = true;
+    pendingSendRequest = null;
+
     feedback.className = "email-feedback is-success";
     if (result.previewUrl) {
       feedback.innerHTML = `
-        <strong>Test email delivered!</strong> Sent to Ethereal preview inbox for <code>${escapeHtml(payload.toEmail)}</code> (Reply-To: <code>${escapeHtml(result.replyToEmail || currentUser.email || "")}</code>).<br>
+        <strong>Your Christmas card has been sent successfully!</strong><br>
+        Delivered to Ethereal preview inbox for <code>${escapeHtml(payload.toEmail)}</code> (Reply-To: <code>${escapeHtml(result.replyToEmail || currentUser.email || "")}</code>).<br>
         <a href="${escapeHtml(result.previewUrl)}" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:700;">
           View Delivered Email Preview &rarr;
         </a>
       `;
     } else {
-      feedback.innerHTML = `<strong>Card sent!</strong> Delivered to <code>${escapeHtml(payload.toEmail)}</code> with Reply-To set to <code>${escapeHtml(result.replyToEmail || currentUser.email || "")}</code>.`;
+      feedback.innerHTML = `
+        <strong>Your Christmas card has been sent successfully!</strong><br>
+        Delivered to <code>${escapeHtml(payload.toEmail)}</code> with Reply-To set to <code>${escapeHtml(result.replyToEmail || currentUser.email || "")}</code>. Starting a fresh card…
+      `;
     }
-    hideSendConfirmation();
-    showToast("Card emailed!");
+
+    document.getElementById("send-confirm-box")?.classList.add("hidden");
+    sendSubmitBtn?.classList.add("hidden");
+    showToast("Your Christmas card has been sent successfully!", 4500);
+
+    const finalizePostSendReset = (): void => {
+      clearPendingPostSendReset();
+      resetCardSession({ toastText: null, scrollToStudio: true });
+      showPostSendBanner(payload.toEmail, result.previewUrl);
+    };
+
+    pendingPostSendReset = finalizePostSendReset;
+    postSendResetTimer = setTimeout(finalizePostSendReset, 1400);
   } catch (err) {
     feedback.className = "email-feedback is-error";
     feedback.textContent = err instanceof Error ? err.message : "Failed to send email.";
     hideSendConfirmation();
   } finally {
+    isSendingEmail = false;
     confirmBtn.disabled = false;
     cancelBtn.disabled = false;
     confirmBtn.textContent = "Confirm & Send";
+    confirmBtn.removeAttribute("aria-busy");
+    if (closeModalBtn instanceof HTMLButtonElement) closeModalBtn.disabled = false;
+    if (!sendSucceeded && sendSubmitBtn instanceof HTMLButtonElement) {
+      sendSubmitBtn.disabled = !currentUser;
+    }
   }
 }
 
@@ -1502,13 +1559,52 @@ function initSnowfall(): void {
 
 /* ---------------- Reset ---------------- */
 
-function resetAll(): void {
+function showPostSendBanner(recipientEmail: string, previewUrl?: string | false | null): void {
+  const banner = document.getElementById("post-send-banner");
+  const titleEl = document.getElementById("post-send-title");
+  const detailEl = document.getElementById("post-send-detail");
+  const previewLink = document.getElementById("post-send-preview-link");
+  if (!banner) return;
+
+  if (titleEl) {
+    titleEl.textContent = "Your Christmas card has been sent successfully!";
+  }
+  if (detailEl) {
+    detailEl.textContent = `Delivered to ${recipientEmail}. Your studio is ready for a brand new card.`;
+  }
+  if (previewLink instanceof HTMLAnchorElement) {
+    if (typeof previewUrl === "string" && previewUrl.trim()) {
+      previewLink.href = previewUrl;
+      previewLink.classList.remove("hidden");
+    } else {
+      previewLink.href = "#";
+      previewLink.classList.add("hidden");
+    }
+  }
+
+  banner.classList.remove("hidden");
+}
+
+function hidePostSendBanner(): void {
+  document.getElementById("post-send-banner")?.classList.add("hidden");
+}
+
+function resetCardSession(
+  options: { toastText?: string | null; scrollToStudio?: boolean } = {}
+): void {
+  const { toastText = null, scrollToStudio = true } = options;
+
+  clearPendingPostSendReset();
+  pendingSendRequest = null;
+
   state.senderName = "";
   state.receiverName = "";
   state.message = "";
   state.cardType = "flip-card";
   state.theme = "classic";
+  state.imageIndex = 0;
   state.hasGenerated = false;
+  state.coverMode = "artwork";
   state.polaroidFrame = "classic-polaroid";
   state.polaroidCaption = "";
   state.frameCategory = "all";
@@ -1527,6 +1623,15 @@ function resetAll(): void {
   if (fileInput instanceof HTMLInputElement) fileInput.value = "";
   setPhotoUploadError(null);
 
+  const zoomInput = document.getElementById("crop-zoom-input");
+  const zoomVal = document.getElementById("crop-zoom-value");
+  const panXInput = document.getElementById("crop-pan-x-input");
+  const panYInput = document.getElementById("crop-pan-y-input");
+  if (zoomInput instanceof HTMLInputElement) zoomInput.value = "1";
+  if (zoomVal) zoomVal.textContent = "100%";
+  if (panXInput instanceof HTMLInputElement) panXInput.value = "0";
+  if (panYInput instanceof HTMLInputElement) panYInput.value = "0";
+
   document.querySelectorAll<HTMLElement>(".frame-cat-pill").forEach((pill) => {
     pill.classList.toggle("is-active", pill.dataset.frameCat === "all");
   });
@@ -1535,9 +1640,34 @@ function resetAll(): void {
   });
 
   populateThemes();
-  shuffleArtwork();
+  selectArtwork(0);
   syncPhotoEditorUi();
   setCoverMode("artwork");
+
+  const readySummary = document.getElementById("ready-summary");
+  if (readySummary) readySummary.textContent = "Prepared with love.";
+
+  // Reset email modal fields and close dialog cleanly while keeping auth intact
+  const emailToInput = document.getElementById("email-to");
+  const emailReplyToInput = document.getElementById("email-reply-to");
+  const emailSubjectInput = document.getElementById("email-subject");
+  const emailFeedback = document.getElementById("email-feedback");
+  const confirmSummary = document.getElementById("send-confirm-summary");
+  const sendSubmitBtn = document.getElementById("send-email-submit");
+
+  if (emailToInput instanceof HTMLInputElement) emailToInput.value = "";
+  if (emailReplyToInput instanceof HTMLInputElement) emailReplyToInput.value = "";
+  if (emailSubjectInput instanceof HTMLInputElement) emailSubjectInput.value = "";
+  if (emailFeedback) {
+    emailFeedback.className = "email-feedback hidden";
+    emailFeedback.innerHTML = "";
+  }
+  if (confirmSummary) confirmSummary.textContent = "";
+  hideSendConfirmation();
+  if (sendSubmitBtn instanceof HTMLButtonElement) {
+    sendSubmitBtn.disabled = !currentUser;
+  }
+  document.getElementById("email-modal")?.classList.add("hidden");
 
   const stage = requiredElement<HTMLElement>("card-stage");
   stage.innerHTML = `
@@ -1555,10 +1685,21 @@ function resetAll(): void {
       <span class="indicator-sub">Fill in your names and message to begin.</span>
     </div>
   `;
-  requiredElement<HTMLElement>("stage-toolbar")?.classList.add("hidden");
+  document.getElementById("stage-toolbar")?.classList.add("hidden");
+  document.getElementById("flip-toggle-btn")?.classList.add("hidden");
+
   setStep(1);
-  smoothScrollToElement(document.getElementById("studio"), { block: "start", offsetPx: 20 });
-  showToast("Ready for a brand new card!");
+  if (scrollToStudio) {
+    smoothScrollToElement(document.getElementById("studio"), { block: "start", offsetPx: 20 });
+  }
+  if (toastText) {
+    showToast(toastText);
+  }
+}
+
+function resetAll(): void {
+  hidePostSendBanner();
+  resetCardSession({ toastText: "Ready for a brand new card!", scrollToStudio: true });
 }
 
 /* ---------------- Boot ---------------- */
@@ -1592,6 +1733,7 @@ function init(): void {
   const charCount = requiredElement<HTMLElement>("char-count");
 
   messageEl.addEventListener("input", () => {
+    hidePostSendBanner();
     charCount.textContent = `${messageEl.value.length} / 260`;
     state.message = messageEl.value;
     if (state.hasGenerated) renderStageCard();
@@ -1599,6 +1741,7 @@ function init(): void {
 
   [senderEl, receiverEl].forEach((el) => {
     el.addEventListener("input", () => {
+      hidePostSendBanner();
       state.senderName = senderEl.value;
       state.receiverName = receiverEl.value;
       if (state.hasGenerated) {
@@ -1849,6 +1992,7 @@ function init(): void {
     void executeConfirmedEmailSend();
   });
 
+  document.getElementById("dismiss-post-send-btn")?.addEventListener("click", hidePostSendBanner);
   document.getElementById("reset-wizard-btn")?.addEventListener("click", resetAll);
   document.getElementById("reset-all-btn")?.addEventListener("click", resetAll);
 }
