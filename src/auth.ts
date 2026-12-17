@@ -44,39 +44,48 @@ let lastConfigError: string | null = null;
 function readConfig(): ResolvedAuthConfig | null {
   lastConfigError = null;
 
-  const envRequired = {
+  const envCore = {
     VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY?.trim(),
-    VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim(),
     VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim(),
     VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID?.trim()
   };
+  const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim();
   const envOptional = {
     storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim(),
     messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim()
   };
 
   const anyEnvProvided =
-    Object.values(envRequired).some((v) => typeof v === "string" && v.length > 0) ||
+    Object.values(envCore).some((v) => typeof v === "string" && v.length > 0) ||
+    Boolean(envAuthDomain) ||
     Object.values(envOptional).some((v) => typeof v === "string" && v.length > 0);
 
   if (anyEnvProvided) {
-    const missingRequired = Object.entries(envRequired)
+    const missingRequired = Object.entries(envCore)
       .filter(([, value]) => typeof value !== "string" || value.length === 0)
       .map(([key]) => key);
 
     if (missingRequired.length > 0) {
-      lastConfigError = `Incomplete Firebase environment configuration (missing ${missingRequired.join(", ")}). Provide all 4 required VITE_FIREBASE_* variables or remove partial overrides to use firebase-applet-config.json.`;
+      lastConfigError = `Incomplete Firebase environment configuration (missing ${missingRequired.join(", ")}). Provide VITE_FIREBASE_API_KEY, VITE_FIREBASE_PROJECT_ID, and VITE_FIREBASE_APP_ID (plus VITE_FIREBASE_AUTH_DOMAIN), or remove partial overrides to use firebase-applet-config.json.`;
       console.error("[Auth Config]", lastConfigError);
       return null;
+    }
+
+    const projectId = envCore.VITE_FIREBASE_PROJECT_ID!;
+    const authDomain = envAuthDomain || `${projectId}.firebaseapp.com`;
+    if (!envAuthDomain) {
+      console.warn(
+        `[Auth Config] VITE_FIREBASE_AUTH_DOMAIN is not set; defaulting authDomain to "${authDomain}".`
+      );
     }
 
     return {
       source: "env",
       options: {
-        apiKey: envRequired.VITE_FIREBASE_API_KEY!,
-        authDomain: envRequired.VITE_FIREBASE_AUTH_DOMAIN!,
-        projectId: envRequired.VITE_FIREBASE_PROJECT_ID!,
-        appId: envRequired.VITE_FIREBASE_APP_ID!,
+        apiKey: envCore.VITE_FIREBASE_API_KEY!,
+        authDomain,
+        projectId,
+        appId: envCore.VITE_FIREBASE_APP_ID!,
         ...(envOptional.storageBucket ? { storageBucket: envOptional.storageBucket } : {}),
         ...(envOptional.messagingSenderId ? { messagingSenderId: envOptional.messagingSenderId } : {})
       }
@@ -196,7 +205,7 @@ export async function getFirebaseIdToken(forceRefresh = false): Promise<string |
 export async function signInWithGoogle(): Promise<AuthOperationResult> {
   const auth = getAuthInstance();
   if (!auth) {
-    return { configured: false, error: UNCONFIGURED_MESSAGE };
+    return { configured: false, error: lastConfigError || UNCONFIGURED_MESSAGE };
   }
 
   const provider = new GoogleAuthProvider();
@@ -241,7 +250,7 @@ export function subscribeToAuthState(listener: (user: User | null) => void): Aut
     return {
       configured: false,
       unsubscribe: () => undefined,
-      error: UNCONFIGURED_MESSAGE
+      error: lastConfigError || UNCONFIGURED_MESSAGE
     };
   }
 

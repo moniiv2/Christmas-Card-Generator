@@ -38,17 +38,28 @@ function getFirebaseProjectId(): string | null {
     return envProjectId;
   }
 
-  const configPath = path.resolve(__dirname, "..", "firebase-applet-config.json");
-  if (!fs.existsSync(configPath)) {
-    return null;
+  const candidatePaths = Array.from(
+    new Set([
+      path.resolve(__dirname, "..", "firebase-applet-config.json"),
+      path.resolve(process.cwd(), "firebase-applet-config.json")
+    ])
+  );
+
+  for (const configPath of candidatePaths) {
+    if (!fs.existsSync(configPath)) {
+      continue;
+    }
+    try {
+      const raw = JSON.parse(fs.readFileSync(configPath, "utf8")) as { projectId?: unknown };
+      if (typeof raw.projectId === "string" && raw.projectId.trim()) {
+        return raw.projectId.trim();
+      }
+    } catch {
+      continue;
+    }
   }
 
-  try {
-    const raw = JSON.parse(fs.readFileSync(configPath, "utf8")) as { projectId?: unknown };
-    return typeof raw.projectId === "string" && raw.projectId.trim() ? raw.projectId.trim() : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export function isFirebaseConfigured(): boolean {

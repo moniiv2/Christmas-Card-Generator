@@ -17,6 +17,6 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["CCG.ts", "card-designs.ts", "server.ts", "src/**/*.ts", "vite.config.ts"],
+  "include": ["CCG.ts", "card-designs.ts", "server.ts", "api/**/*.ts", "src/**/*.ts", "vite.config.ts"],
   "exclude": ["node_modules", "dist", "dist-server"]
 }

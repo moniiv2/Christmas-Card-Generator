@@ -120,15 +120,28 @@ function resolveCardImage(imagePath: unknown): string | null {
   } catch {
     return null;
   }
-  const fullPath = path.resolve(__dirname, normalized);
-  const imagesDir = path.resolve(__dirname, "CCG images");
-  if (!fullPath.startsWith(imagesDir + path.sep)) {
-    return null;
+
+  const candidateRoots = Array.from(
+    new Set([
+      __dirname,
+      path.resolve(__dirname, ".."),
+      process.cwd(),
+      path.join(process.cwd(), "dist")
+    ])
+  );
+
+  for (const root of candidateRoots) {
+    const imagesDir = path.resolve(root, "CCG images");
+    const fullPath = path.resolve(root, normalized);
+    if (!fullPath.startsWith(imagesDir + path.sep)) {
+      continue;
+    }
+    if (fs.existsSync(fullPath)) {
+      return fullPath;
+    }
   }
-  if (!fs.existsSync(fullPath)) {
-    return null;
-  }
-  return fullPath;
+
+  return null;
 }
 
 function getImageMimeType(filePath: string): string {
@@ -624,6 +637,10 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
 });
 
 async function startServer(): Promise<void> {
+  if (process.env.VERCEL) {
+    return;
+  }
+
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
@@ -645,4 +662,9 @@ async function startServer(): Promise<void> {
   });
 }
 
-void startServer();
+if (!process.env.VERCEL) {
+  void startServer();
+}
+
+export { app };
+export default app;
