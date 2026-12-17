@@ -862,6 +862,504 @@ textarea:focus-visible {
   color: var(--crimson);
 }
 
+/* Cover Mode Selector & Photo Personalization */
+.cover-mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+
+.cover-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  text-align: left;
+  padding: 0.78rem;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-warm);
+  background: #fcfaf7;
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.cover-mode-option strong {
+  display: block;
+  font-size: 0.85rem;
+}
+
+.cover-mode-option small {
+  display: block;
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+  margin-top: 0.15rem;
+}
+
+.cover-mode-option.is-selected {
+  border-color: var(--pine);
+  background: #eef6f2;
+  box-shadow: 0 4px 14px rgba(15, 61, 46, 0.1);
+}
+
+.cover-mode-option.is-selected .icon {
+  color: var(--pine);
+}
+
+.photo-cover-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.photo-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.45rem;
+  padding: 1.45rem 1rem;
+  border-radius: 18px;
+  border: 2px dashed #d6c5b3;
+  background:
+    radial-gradient(circle at top right, rgba(212, 163, 83, 0.12), transparent 55%),
+    #fcf8f2;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.18s ease;
+}
+
+.photo-dropzone:hover,
+.photo-dropzone.is-dragover {
+  border-color: var(--crimson);
+  background: #fef5f3;
+}
+
+.photo-dropzone-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: var(--crimson);
+  border: 1px solid var(--border-warm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 14px rgba(28, 25, 23, 0.06);
+}
+
+.photo-dropzone-title {
+  font-size: 0.94rem;
+  color: var(--ink-primary);
+}
+
+.photo-dropzone-sub {
+  margin: 0 0 0.25rem;
+  max-width: 280px;
+  font-size: 0.77rem;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.photo-upload-error {
+  padding: 0.65rem 0.85rem;
+  border-radius: 12px;
+  font-size: 0.82rem;
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+.photo-editor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.photo-file-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: 12px;
+  background: #faf5ee;
+  border: 1px solid var(--border-warm);
+}
+
+.photo-file-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.photo-file-badge {
+  flex-shrink: 0;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: #eef6f2;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.photo-file-name {
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.photo-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.text-btn-muted {
+  color: var(--ink-muted);
+}
+
+.text-btn-muted:hover {
+  color: var(--ink-primary);
+}
+
+/* Crop Studio */
+.crop-studio {
+  display: grid;
+  grid-template-columns: 152px 1fr;
+  gap: 0.9rem;
+  align-items: center;
+  padding: 0.85rem;
+  border-radius: 16px;
+  background: #fbf7f1;
+  border: 1px solid var(--border-warm);
+}
+
+.crop-preview-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.photo-crop-stage {
+  width: 148px;
+  aspect-ratio: 240 / 280;
+  border-radius: 12px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.photo-crop-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.photo-crop-stage .scrapbook-cover {
+  padding: 10px;
+}
+
+.photo-crop-stage .polaroid-card {
+  width: 112px;
+}
+
+.crop-drag-hint {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.crop-controls-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.crop-slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.crop-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.crop-value {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--pine);
+}
+
+.crop-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.crop-step-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border-warm);
+  background: #ffffff;
+  color: var(--ink-primary);
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.crop-step-btn:hover {
+  border-color: var(--crimson);
+  color: var(--crimson);
+}
+
+.crop-range {
+  width: 100%;
+  accent-color: var(--crimson);
+  cursor: pointer;
+}
+
+.crop-reset-btn {
+  align-self: flex-start;
+  font-size: 0.76rem;
+  padding: 0.15rem 0;
+}
+
+/* Frame Category Tabs & Gallery */
+.frame-category-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.frame-cat-pill {
+  padding: 0.32rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-warm);
+  background: #ffffff;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.frame-cat-pill.is-active {
+  background: var(--crimson);
+  border-color: var(--crimson);
+  color: #ffffff;
+}
+
+.polaroid-frame-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.55rem;
+}
+
+.frame-thumb-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.35rem 0.5rem;
+  border-radius: 14px;
+  border: 1.5px solid var(--border-warm);
+  background: #fcfaf7;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.frame-thumb-btn:hover {
+  transform: translateY(-2px);
+  border-color: #d6c3ad;
+}
+
+.frame-thumb-btn.is-selected {
+  border-color: var(--crimson);
+  background: var(--crimson-soft);
+  box-shadow: 0 0 0 2px rgba(185, 28, 28, 0.16);
+}
+
+.frame-thumb-stage {
+  width: 100%;
+  aspect-ratio: 1 / 1.08;
+  border-radius: 10px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.frame-thumb-stage .scrapbook-cover {
+  padding: 7px;
+}
+
+.frame-thumb-stage .polaroid-card {
+  width: 78%;
+}
+
+.frame-thumb-stage .polaroid-caption-text {
+  display: none;
+}
+
+.frame-thumb-name {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.2;
+  text-align: center;
+}
+
+/* POLAROID SCRAPBOOK COVER (MAIN CARD & PREVIEWS) */
+.scrapbook-cover {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.scrapbook-theme-classic {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(253, 230, 138, 0.16), transparent 52%),
+    linear-gradient(155deg, #8c1d24 0%, #5c1118 100%);
+}
+
+.scrapbook-theme-emerald {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(253, 230, 138, 0.18), transparent 52%),
+    linear-gradient(155deg, #164e3b 0%, #0b291f 100%);
+}
+
+.scrapbook-theme-frost {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(224, 242, 254, 0.25), transparent 52%),
+    linear-gradient(155deg, #1e3a8a 0%, #0f2352 100%);
+}
+
+.scrapbook-sparkles {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(255, 250, 240, 0.24) 1.5px, transparent 1.5px);
+  background-size: 22px 22px;
+  pointer-events: none;
+}
+
+.polaroid-card {
+  position: relative;
+  width: min(84%, 232px);
+  aspect-ratio: 240 / 280;
+  padding: 7.5% 7.5% 0;
+  background-color: var(--polaroid-bg, #fffefb);
+  border: 1.5px solid var(--polaroid-border, #e7dfd3);
+  border-radius: 10px;
+  box-shadow:
+    0 14px 30px rgba(0, 0, 0, 0.34),
+    0 3px 8px rgba(0, 0, 0, 0.18);
+  transform: rotate(var(--polaroid-tilt, -1.5deg));
+  display: flex;
+  flex-direction: column;
+  z-index: 2;
+}
+
+.polaroid-photo-window {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 100 / 96;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #f1f5f9;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+  flex-shrink: 0;
+}
+
+.polaroid-photo-window img {
+  position: absolute;
+  display: block;
+  max-width: none;
+  max-height: none;
+  min-height: 0;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+}
+
+.polaroid-photo-gloss {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, transparent 45%);
+  pointer-events: none;
+}
+
+.polaroid-chin {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4% 8%;
+  overflow: hidden;
+}
+
+.polaroid-caption-text {
+  font-family: var(--font-script);
+  font-size: clamp(0.95rem, 2.3vw, 1.38rem);
+  line-height: 1.08;
+  color: var(--polaroid-caption, #3f2e26);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.polaroid-svg-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.stage-photo-placeholder {
+  position: relative;
+  z-index: 2;
+  max-width: 240px;
+  padding: 1.5rem 1.25rem;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink-primary);
+  text-align: center;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.2);
+}
+
+.stage-photo-placeholder strong {
+  display: block;
+  font-size: 0.96rem;
+  margin-bottom: 0.25rem;
+}
+
+.stage-photo-placeholder span {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
 /* Theme Picker */
 .theme-picker {
   display: flex;
@@ -1079,8 +1577,11 @@ textarea:focus-visible {
 .card-container {
   width: 320px;
   height: 360px;
-  perspective: 1200px;
+  perspective: 1400px;
+  perspective-origin: 50% 50%;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .card-container-inner {
@@ -1088,15 +1589,17 @@ textarea:focus-visible {
   width: 100%;
   height: 100%;
   border-radius: 24px;
+  -webkit-transform-style: preserve-3d;
   transform-style: preserve-3d;
-  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    transform 800ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 800ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.35);
 }
 
-@media (hover: hover) {
-  .card-container:hover .card-container-inner {
-    transform: rotateY(180deg);
-  }
+.card-container.is-flipping .card-container-inner {
+  box-shadow: 0 34px 66px rgba(0, 0, 0, 0.44);
 }
 
 .card-container.is-flipped .card-container-inner {
@@ -1113,11 +1616,22 @@ textarea:focus-visible {
   overflow: hidden;
   -webkit-backface-visibility: hidden;
   backface-visibility: hidden;
+  transform-style: flat;
 }
 
 .front-card {
   background: #ffffff;
   border: 4px solid rgba(255, 255, 255, 0.92);
+  transform: rotateY(0deg) translateZ(1px);
+  z-index: 2;
+}
+
+.card-container.is-flipped .front-card {
+  pointer-events: none;
+}
+
+.card-container:not(.is-flipped) .back-card {
+  pointer-events: none;
 }
 
 .card-image {
@@ -1143,7 +1657,8 @@ textarea:focus-visible {
 }
 
 .back-card {
-  transform: rotateY(180deg);
+  transform: rotateY(180deg) translateZ(1px);
+  z-index: 1;
   padding: 1.65rem 1.5rem;
   display: flex;
   flex-direction: column;
@@ -1209,12 +1724,25 @@ textarea:focus-visible {
   position: relative;
 }
 
-.card-image2 img {
+.card-image2 > img {
   width: 100%;
   height: 100%;
   min-height: 284px;
   object-fit: cover;
   display: block;
+}
+
+.card-image2 .scrapbook-cover {
+  min-height: 290px;
+  padding: 14px;
+}
+
+.card-image2 .polaroid-card {
+  width: min(88%, 194px);
+}
+
+.card-image2 .polaroid-caption-text {
+  font-size: 1.15rem;
 }
 
 .card-details2 {
@@ -1594,8 +2122,17 @@ textarea:focus-visible {
 
   .form-row-2,
   .format-grid,
+  .cover-mode-grid,
   .share-row {
     grid-template-columns: 1fr;
+  }
+
+  .crop-studio {
+    grid-template-columns: 1fr;
+  }
+
+  .polaroid-frame-grid {
+    grid-template-columns: repeat(3, 1fr);
   }
 
   .artwork-grid {
@@ -1612,9 +2149,13 @@ textarea:focus-visible {
     max-width: 340px;
   }
 
-  .card-image2 img {
+  .card-image2 > img {
     min-height: 190px;
     max-height: 220px;
+  }
+
+  .card-image2 .scrapbook-cover {
+    min-height: 260px;
   }
 
   .footer-content {

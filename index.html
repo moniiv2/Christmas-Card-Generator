@@ -238,7 +238,7 @@
                   type="text"
                   id="sender-name"
                   class="text-input"
-                  placeholder="e.g. Monisola"
+                  placeholder="e.g. Lola"
                   maxlength="40"
                 />
               </div>
@@ -329,6 +329,32 @@
             </div>
 
             <div class="field-group">
+              <span class="field-label">Card Cover Style</span>
+              <div class="cover-mode-grid" role="group" aria-label="Card cover style">
+                <button type="button" class="cover-mode-option is-selected" data-cover-mode="artwork" aria-pressed="true">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6l-5 3.6 1.9-5.8L4 8.8h6.1z" />
+                  </svg>
+                  <div>
+                    <strong>Christmas Artwork</strong>
+                    <small>Festive illustrations &amp; scenes</small>
+                  </div>
+                </button>
+                <button type="button" class="cover-mode-option" data-cover-mode="photo" aria-pressed="false">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <circle cx="8.5" cy="8.5" r="1.5" />
+                    <path d="m21 15-5-5L5 21" />
+                  </svg>
+                  <div>
+                    <strong>My Photo Polaroid</strong>
+                    <small>Personal photo &amp; cute frames</small>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div id="artwork-cover-panel" class="field-group">
               <div class="label-row">
                 <span class="field-label">Choose Artwork</span>
                 <button type="button" id="shuffle-art-btn" class="text-btn">
@@ -343,6 +369,110 @@
                 </button>
               </div>
               <div id="artwork-grid" class="artwork-grid"></div>
+            </div>
+
+            <div id="photo-cover-panel" class="photo-cover-panel hidden">
+              <input
+                type="file"
+                id="photo-file-input"
+                class="hidden"
+                accept="image/jpeg,image/png,image/webp"
+              />
+
+              <div id="photo-upload-empty" class="photo-dropzone" tabindex="0" role="button" aria-label="Upload your holiday photo">
+                <div class="photo-dropzone-icon" aria-hidden="true">
+                  <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                </div>
+                <strong class="photo-dropzone-title">Add Your Holiday Photo</strong>
+                <p class="photo-dropzone-sub">Tap to pick a photo from your device or drag &amp; drop (JPG, PNG, WebP up to 15 MB)</p>
+                <span class="btn btn-secondary btn-sm">Choose Photo</span>
+              </div>
+
+              <div id="photo-upload-error" class="photo-upload-error hidden" role="alert"></div>
+
+              <div id="photo-editor-panel" class="photo-editor-panel hidden">
+                <div class="photo-file-bar">
+                  <div class="photo-file-meta">
+                    <span class="photo-file-badge">Photo Ready</span>
+                    <span id="photo-file-name" class="photo-file-name"></span>
+                  </div>
+                  <div class="photo-file-actions">
+                    <button type="button" id="replace-photo-btn" class="text-btn">Replace</button>
+                    <button type="button" id="remove-photo-btn" class="text-btn text-btn-muted">Remove</button>
+                  </div>
+                </div>
+
+                <!-- Crop & Position -->
+                <div class="crop-studio">
+                  <div class="crop-preview-col">
+                    <div id="photo-crop-stage" class="photo-crop-stage" title="Drag to reposition photo"></div>
+                    <span class="crop-drag-hint">Drag photo to adjust</span>
+                  </div>
+                  <div class="crop-controls-col">
+                    <div class="crop-slider-group">
+                      <div class="label-row">
+                        <label for="crop-zoom-input" class="crop-label">Zoom</label>
+                        <span id="crop-zoom-value" class="crop-value">100%</span>
+                      </div>
+                      <div class="crop-zoom-row">
+                        <button type="button" id="crop-zoom-out" class="crop-step-btn" aria-label="Zoom out">-</button>
+                        <input type="range" id="crop-zoom-input" class="crop-range" min="1" max="2.6" step="0.04" value="1" />
+                        <button type="button" id="crop-zoom-in" class="crop-step-btn" aria-label="Zoom in">+</button>
+                      </div>
+                    </div>
+
+                    <div class="crop-slider-group">
+                      <div class="label-row">
+                        <label for="crop-pan-x-input" class="crop-label">Horizontal</label>
+                      </div>
+                      <input type="range" id="crop-pan-x-input" class="crop-range" min="-1" max="1" step="0.02" value="0" />
+                    </div>
+
+                    <div class="crop-slider-group">
+                      <div class="label-row">
+                        <label for="crop-pan-y-input" class="crop-label">Vertical</label>
+                      </div>
+                      <input type="range" id="crop-pan-y-input" class="crop-range" min="-1" max="1" step="0.02" value="0" />
+                    </div>
+
+                    <button type="button" id="reset-crop-btn" class="text-btn crop-reset-btn">Reset Crop</button>
+                  </div>
+                </div>
+
+                <!-- Optional Caption -->
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="polaroid-caption-input" class="field-label">Polaroid Caption (Optional)</label>
+                    <button type="button" id="clear-caption-btn" class="text-btn text-btn-muted">Clear</button>
+                  </div>
+                  <input
+                    type="text"
+                    id="polaroid-caption-input"
+                    class="text-input"
+                    placeholder="e.g. Our Christmas Memories"
+                    maxlength="42"
+                  />
+                  <div id="caption-chips" class="preset-chips"></div>
+                </div>
+
+                <!-- Frame Collection -->
+                <div class="field-group">
+                  <div class="label-row">
+                    <span class="field-label">Polaroid Frame Style</span>
+                    <button type="button" id="shuffle-frame-btn" class="text-btn">Surprise Frame</button>
+                  </div>
+                  <div id="frame-category-tabs" class="frame-category-tabs" role="tablist" aria-label="Frame categories">
+                    <button type="button" class="frame-cat-pill is-active" data-frame-cat="all">All (9)</button>
+                    <button type="button" class="frame-cat-pill" data-frame-cat="festive">Festive</button>
+                    <button type="button" class="frame-cat-pill" data-frame-cat="cute">Coquette &amp; Cute</button>
+                    <button type="button" class="frame-cat-pill" data-frame-cat="nostalgic">Nostalgic</button>
+                  </div>
+                  <div id="polaroid-frame-grid" class="polaroid-frame-grid"></div>
+                </div>
+              </div>
             </div>
 
             <div class="step-actions between">

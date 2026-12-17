@@ -14,11 +14,47 @@ import {
   subscribeToAuthState
 } from "./src/auth";
 
+import {
+  CAPTION_SUGGESTIONS,
+  POLAROID_FRAMES,
+  computePhotoCoverPlacement,
+  drawPolaroidCoverToCanvas,
+  getPolaroidFrame,
+  renderPolaroidCoverDataUrl,
+  renderPolaroidCoverHtml,
+  type PhotoCropState,
+  type PolaroidCoverConfig,
+  type PolaroidFrameCategory,
+  type PolaroidFrameId
+} from "./src/polaroid-frames";
+import {
+  attachCropDragInteraction,
+  createDefaultCrop,
+  processUploadedPhotoFile,
+  revokeProcessedPhoto,
+  type ProcessedUserPhoto
+} from "./src/photo-editor";
+
 type CardType = "flip-card" | "horizontal-card";
-interface CardState { senderName: string; receiverName: string; message: string; cardType: CardType; theme: ThemeId; imageIndex: number; hasGenerated: boolean; }
+type CoverMode = "artwork" | "photo";
+interface CardState {
+  senderName: string;
+  receiverName: string;
+  message: string;
+  cardType: CardType;
+  theme: ThemeId;
+  imageIndex: number;
+  hasGenerated: boolean;
+  coverMode: CoverMode;
+  polaroidFrame: PolaroidFrameId;
+  polaroidCaption: string;
+  photoCrop: PhotoCropState;
+  frameCategory: PolaroidFrameCategory;
+  userPhoto: ProcessedUserPhoto | null;
+}
 interface ApiResult { ok?: boolean; error?: string; mode?: string; replyToEmail?: string; messageId?: string; previewUrl?: string | false | null; }
 interface HealthStatus { ok: boolean; deliveryMode?: "resend" | "smtp" | "ethereal"; }
-interface DecodedCard extends Omit<CardState, "hasGenerated"> {}
+type DecodedCard = Pick<CardState, "senderName" | "receiverName" | "message" | "cardType" | "theme" | "imageIndex">;
 interface PendingSendRequest {
   toEmail: string;
   replyTo: string;
@@ -29,6 +65,7 @@ interface PendingSendRequest {
   cardType: CardType;
   theme: ThemeId;
   imagePath: string;
+  customCoverDataUrl?: string;
   shareUrl: string;
 }
 type Toast = ((text: string) => void) & { timer?: ReturnType<typeof setTimeout> };
@@ -48,7 +85,13 @@ const state: CardState = {
   cardType: "flip-card",
   theme: "classic",
   imageIndex: Math.floor(Math.random() * cardDesigns.length),
-  hasGenerated: false
+  hasGenerated: false,
+  coverMode: "artwork",
+  polaroidFrame: "classic-polaroid",
+  polaroidCaption: "",
+  photoCrop: createDefaultCrop(),
+  frameCategory: "all",
+  userPhoto: null
 };
 
 let currentUser: User | null = null;
@@ -78,6 +121,76 @@ const showToast: Toast = (text: string): void => {
     toast.classList.add("hidden");
   }, 2800);
 };
+
+let activeScrollAnimationId: number | null = null;
+let detachScrollInterruptListeners: (() => void) | null = null;
+
+function cancelActiveSmoothScroll(): void {
+  if (activeScrollAnimationId !== null) {
+    cancelAnimationFrame(activeScrollAnimationId);
+    activeScrollAnimationId = null;
+  }
+  document.documentElement.style.scrollBehavior = "";
+  detachScrollInterruptListeners?.();
+  detachScrollInterruptListeners = null;
+}
+
+function smoothScrollToElement(
+  target: HTMLElement | null,
+  options: { block?: "start" | "center"; offsetPx?: number } = {}
+): void {
+  if (!target) return;
+  const { block = "start", offsetPx = 20 } = options;
+
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    target.scrollIntoView({ block });
+    return;
+  }
+
+  cancelActiveSmoothScroll();
+
+  const rect = target.getBoundingClientRect();
+  const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  const rawTargetY =
+    block === "center"
+      ? rect.top + window.scrollY - Math.max(20, (window.innerHeight - rect.height) / 2)
+      : rect.top + window.scrollY - offsetPx;
+  const targetY = Math.max(0, Math.min(maxScrollY, rawTargetY));
+  const startY = window.scrollY;
+  const delta = targetY - startY;
+
+  if (Math.abs(delta) < 2) return;
+
+  const duration = Math.min(920, Math.max(480, Math.abs(delta) * 0.68));
+  const startTime = performance.now();
+  document.documentElement.style.scrollBehavior = "auto";
+
+  const onUserInterrupt = () => cancelActiveSmoothScroll();
+  window.addEventListener("wheel", onUserInterrupt, { passive: true, once: true });
+  window.addEventListener("touchstart", onUserInterrupt, { passive: true, once: true });
+  detachScrollInterruptListeners = () => {
+    window.removeEventListener("wheel", onUserInterrupt);
+    window.removeEventListener("touchstart", onUserInterrupt);
+  };
+
+  const easeInOutCubic = (t: number): number =>
+    t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+  const step = (now: number) => {
+    const elapsed = now - startTime;
+    const progress = Math.min(1, elapsed / duration);
+    const eased = easeInOutCubic(progress);
+    window.scrollTo(0, startY + delta * eased);
+
+    if (progress < 1) {
+      activeScrollAnimationId = requestAnimationFrame(step);
+    } else {
+      cancelActiveSmoothScroll();
+    }
+  };
+
+  activeScrollAnimationId = requestAnimationFrame(step);
+}
 
 function encodeCardPayload(data: CardState): string {
   const compact = {
@@ -133,12 +246,54 @@ function getCardImageSrc(index: number): string {
   return cardDesigns[index] ?? cardDesigns[0] ?? "";
 }
 
-/* ---------------- Card Rendering ---------------- */
+function isCardState(data: CardState | DecodedCard): data is CardState {
+  return "coverMode" in data;
+}
 
-function renderCardHtml(data: CardState | DecodedCard): string {
+function getPolaroidConfig(s: CardState): PolaroidCoverConfig {
+  return {
+    frameId: s.polaroidFrame,
+    caption: s.polaroidCaption,
+    crop: s.photoCrop,
+    cardTheme: s.theme
+  };
+}
+
+function renderCardCoverHtml(data: CardState | DecodedCard): string {
+  if (isCardState(data) && data.coverMode === "photo") {
+    if (data.userPhoto) {
+      return renderPolaroidCoverHtml(
+        data.userPhoto.objectUrl,
+        data.userPhoto.naturalWidth,
+        data.userPhoto.naturalHeight,
+        getPolaroidConfig(data),
+        false
+      );
+    }
+    return `
+      <div class="scrapbook-cover scrapbook-theme-${escapeHtml(data.theme || "classic")}">
+        <div class="scrapbook-sparkles" aria-hidden="true"></div>
+        <div class="stage-photo-placeholder">
+          <strong>Your Polaroid Photo</strong>
+          <span>Upload a photo in Step 2 to see it framed here.</span>
+        </div>
+      </div>
+    `;
+  }
+
   const imgSrc = escapeHtml(getCardImageSrc(data.imageIndex));
   const meta = cardDesignMeta[data.imageIndex] || { title: "Christmas Card" };
   const safeTitle = escapeHtml(meta.title);
+  if (data.cardType === "horizontal-card") {
+    return `<img src="${imgSrc}" alt="${safeTitle}" />`;
+  }
+  return `<img src="${imgSrc}" alt="${safeTitle}" class="card-image" />`;
+}
+
+/* ---------------- Card Rendering ---------------- */
+
+function renderCardHtml(data: CardState | DecodedCard): string {
+  const coverHtml = renderCardCoverHtml(data);
   const safeReceiver = escapeHtml(data.receiverName);
   const safeSender = escapeHtml(data.senderName);
   const safeMessage = escapeHtml(data.message).replace(/\n/g, "<br>");
@@ -148,7 +303,7 @@ function renderCardHtml(data: CardState | DecodedCard): string {
     return `
       <article class="horizontal-card ${themeClass}">
         <div class="card-image2">
-          <img src="${imgSrc}" alt="${safeTitle}" />
+          ${coverHtml}
         </div>
         <div class="card-details2">
           <div>
@@ -163,10 +318,10 @@ function renderCardHtml(data: CardState | DecodedCard): string {
   }
 
   return `
-    <div class="card-container" role="button" tabindex="0" aria-label="Interactive Christmas card. Click or press Enter to flip.">
+    <div class="card-container" role="button" tabindex="0" aria-pressed="false" aria-label="Interactive Christmas card. Hover, click, or tap to flip.">
       <div class="card-container-inner">
         <div class="front-card">
-          <img src="${imgSrc}" alt="${safeTitle}" class="card-image" />
+          ${coverHtml}
           <span class="front-hint">Hover or tap to read</span>
         </div>
         <div class="back-card ${themeClass}">
@@ -184,15 +339,74 @@ function renderCardHtml(data: CardState | DecodedCard): string {
   `;
 }
 
+const FLIP_DURATION_MS = 800;
+const cardFlipTogglers = new WeakMap<HTMLElement, () => void>();
+
+function triggerCardFlip(container: HTMLElement | null): void {
+  const cardEl = container?.querySelector<HTMLElement>(".card-container") ?? null;
+  if (!cardEl) return;
+  cardFlipTogglers.get(cardEl)?.();
+}
+
 function wireFlipInteraction(container: HTMLElement): void {
   const cardEl = container.querySelector<HTMLElement>(".card-container");
   if (!cardEl) return;
-  const toggleFlip = () => cardEl.classList.toggle("is-flipped");
-  cardEl.addEventListener("click", toggleFlip);
+
+  let isAnimating = false;
+  let hoverOpened = false;
+  let animTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const setFlipped = (nextFlipped: boolean, allowDuringAnim = false): void => {
+    const currentlyFlipped = cardEl.classList.contains("is-flipped");
+    if (currentlyFlipped === nextFlipped) return;
+    if (isAnimating && !allowDuringAnim) return;
+
+    isAnimating = true;
+    cardEl.classList.add("is-flipping");
+    cardEl.classList.toggle("is-flipped", nextFlipped);
+    cardEl.setAttribute("aria-pressed", String(nextFlipped));
+
+    if (animTimer) clearTimeout(animTimer);
+    animTimer = setTimeout(() => {
+      isAnimating = false;
+      cardEl.classList.remove("is-flipping");
+      animTimer = null;
+    }, FLIP_DURATION_MS);
+  };
+
+  const toggleManual = (): void => {
+    const selection = window.getSelection()?.toString();
+    if (selection) return;
+    if (isAnimating) return;
+    const currentlyFlipped = cardEl.classList.contains("is-flipped");
+    hoverOpened = false;
+    setFlipped(!currentlyFlipped);
+  };
+
+  cardFlipTogglers.set(cardEl, toggleManual);
+
+  cardEl.addEventListener("pointerenter", (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") return;
+    if (!cardEl.classList.contains("is-flipped")) {
+      hoverOpened = true;
+      setFlipped(true, true);
+    }
+  });
+
+  cardEl.addEventListener("pointerleave", (event: PointerEvent) => {
+    if (event.pointerType !== "mouse") return;
+    if (hoverOpened) {
+      hoverOpened = false;
+      setFlipped(false, true);
+    }
+  });
+
+  cardEl.addEventListener("click", toggleManual);
+
   cardEl.addEventListener("keydown", (event: KeyboardEvent) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      toggleFlip();
+      toggleManual();
     }
   });
 }
@@ -256,31 +470,48 @@ async function downloadCardPng(data: CardState | DecodedCard): Promise<void> {
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Load artwork
-    const img = new Image();
-    await new Promise((resolve, reject) => {
-      img.onload = resolve;
-      img.onerror = reject;
-      img.src = getCardImageSrc(data.imageIndex);
-    });
-
-    // Draw left artwork pane (cover crop)
+    // Draw left artwork or Polaroid cover pane
     const artW = 410;
     const artH = 600;
-    const scale = Math.max(artW / img.width, artH / img.height);
-    const drawW = img.width * scale;
-    const drawH = img.height * scale;
-    const dx = (artW - drawW) / 2;
-    const dy = (artH - drawH) / 2;
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, artW, artH);
-    ctx.clip();
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, artW, artH);
-    ctx.drawImage(img, dx, dy, drawW, drawH);
-    ctx.restore();
+    if (isCardState(data) && data.coverMode === "photo" && data.userPhoto) {
+      if (document.fonts?.ready) {
+        await document.fonts.ready;
+      }
+      drawPolaroidCoverToCanvas(
+        ctx,
+        data.userPhoto.image,
+        data.userPhoto.naturalWidth,
+        data.userPhoto.naturalHeight,
+        0,
+        0,
+        artW,
+        artH,
+        getPolaroidConfig(data)
+      );
+    } else {
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = getCardImageSrc(data.imageIndex);
+      });
+
+      const scale = Math.max(artW / img.width, artH / img.height);
+      const drawW = img.width * scale;
+      const drawH = img.height * scale;
+      const dx = (artW - drawW) / 2;
+      const dy = (artH - drawH) / 2;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, artW, artH);
+      ctx.clip();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, artW, artH);
+      ctx.drawImage(img, dx, dy, drawW, drawH);
+      ctx.restore();
+    }
 
     // Inner border on right pane
     ctx.strokeStyle = pal.border;
@@ -408,6 +639,10 @@ function populateThemes() {
       container.querySelectorAll<HTMLElement>(".theme-pill").forEach((el) => {
         el.classList.toggle("is-selected", el.dataset.theme === theme.id);
       });
+      if (state.coverMode === "photo" && state.userPhoto) {
+        renderCropStagePreview();
+        renderPolaroidFrameGrid();
+      }
       if (state.hasGenerated) renderStageCard();
     });
     container.appendChild(btn);
@@ -449,10 +684,279 @@ function shuffleArtwork() {
   selectArtwork(next);
 }
 
+/* ---------------- Polaroid Photo & Frame Controls ---------------- */
+
+function setPhotoUploadError(message: string | null): void {
+  const errorEl = document.getElementById("photo-upload-error");
+  if (!errorEl) return;
+  if (!message) {
+    errorEl.classList.add("hidden");
+    errorEl.textContent = "";
+    return;
+  }
+  errorEl.textContent = message;
+  errorEl.classList.remove("hidden");
+}
+
+function updateLiveCropElements(): void {
+  const zoomInput = document.getElementById("crop-zoom-input");
+  const zoomVal = document.getElementById("crop-zoom-value");
+  const panXInput = document.getElementById("crop-pan-x-input");
+  const panYInput = document.getElementById("crop-pan-y-input");
+
+  if (zoomInput instanceof HTMLInputElement) zoomInput.value = String(state.photoCrop.zoom);
+  if (zoomVal) zoomVal.textContent = `${Math.round(state.photoCrop.zoom * 100)}%`;
+  if (panXInput instanceof HTMLInputElement) panXInput.value = String(state.photoCrop.panX);
+  if (panYInput instanceof HTMLInputElement) panYInput.value = String(state.photoCrop.panY);
+
+  if (!state.userPhoto) return;
+  const placement = computePhotoCoverPlacement(
+    state.userPhoto.naturalWidth,
+    state.userPhoto.naturalHeight,
+    100,
+    96,
+    state.photoCrop
+  );
+  const widthPct = `${placement.drawW.toFixed(3)}%`;
+  const heightPct = `${((placement.drawH / 96) * 100).toFixed(3)}%`;
+  const leftPct = `${placement.dx.toFixed(3)}%`;
+  const topPct = `${((placement.dy / 96) * 100).toFixed(3)}%`;
+
+  document
+    .querySelectorAll<HTMLImageElement>("#photo-crop-stage .polaroid-photo-window img, #card-stage .polaroid-photo-window img, #polaroid-frame-grid .polaroid-photo-window img")
+    .forEach((img) => {
+      img.style.width = widthPct;
+      img.style.height = heightPct;
+      img.style.left = leftPct;
+      img.style.top = topPct;
+    });
+}
+
+function updateLiveCaptionElements(): void {
+  const trimmed = state.polaroidCaption.trim();
+  document
+    .querySelectorAll<HTMLElement>("#photo-crop-stage .polaroid-caption-text, #card-stage .polaroid-caption-text")
+    .forEach((el) => {
+      el.textContent = trimmed || "\u00a0";
+    });
+}
+
+function renderCropStagePreview(): void {
+  const cropStage = document.getElementById("photo-crop-stage");
+  if (!cropStage) return;
+  if (!state.userPhoto) {
+    cropStage.innerHTML = "";
+    return;
+  }
+  cropStage.innerHTML = renderPolaroidCoverHtml(
+    state.userPhoto.objectUrl,
+    state.userPhoto.naturalWidth,
+    state.userPhoto.naturalHeight,
+    getPolaroidConfig(state),
+    true
+  );
+  updateLiveCaptionElements();
+}
+
+function renderPolaroidFrameGrid(): void {
+  const grid = document.getElementById("polaroid-frame-grid");
+  if (!grid) return;
+
+  grid.innerHTML = "";
+  if (!state.userPhoto) return;
+
+  const filtered =
+    state.frameCategory === "all"
+      ? POLAROID_FRAMES
+      : POLAROID_FRAMES.filter((f) => f.category === state.frameCategory);
+
+  filtered.forEach((frame) => {
+    const isSelected = state.polaroidFrame === frame.id;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `frame-thumb-btn${isSelected ? " is-selected" : ""}`;
+    btn.dataset.frameId = frame.id;
+    btn.setAttribute("aria-pressed", String(isSelected));
+    btn.title = `${frame.name} — ${frame.badge}`;
+
+    const thumbHtml = renderPolaroidCoverHtml(
+      state.userPhoto!.objectUrl,
+      state.userPhoto!.naturalWidth,
+      state.userPhoto!.naturalHeight,
+      {
+        frameId: frame.id,
+        caption: "",
+        crop: state.photoCrop,
+        cardTheme: state.theme
+      },
+      true
+    );
+
+    btn.innerHTML = `
+      <div class="frame-thumb-stage">${thumbHtml}</div>
+      <span class="frame-thumb-name">${escapeHtml(frame.name)}</span>
+    `;
+    btn.addEventListener("click", () => {
+      selectPolaroidFrame(frame.id);
+    });
+    grid.appendChild(btn);
+  });
+}
+
+function selectPolaroidFrame(frameId: PolaroidFrameId): void {
+  state.polaroidFrame = frameId;
+  document.querySelectorAll<HTMLElement>(".frame-thumb-btn").forEach((btn) => {
+    const selected = btn.dataset.frameId === frameId;
+    btn.classList.toggle("is-selected", selected);
+    btn.setAttribute("aria-pressed", String(selected));
+  });
+  renderCropStagePreview();
+  if (state.hasGenerated) {
+    renderStageCard();
+    updateReadySummary();
+  }
+}
+
+function shufflePolaroidFrame(): void {
+  const pool =
+    state.frameCategory === "all"
+      ? POLAROID_FRAMES
+      : POLAROID_FRAMES.filter((f) => f.category === state.frameCategory);
+  const candidates = pool.length > 1 ? pool.filter((f) => f.id !== state.polaroidFrame) : POLAROID_FRAMES.filter((f) => f.id !== state.polaroidFrame);
+  const picked = candidates[Math.floor(Math.random() * candidates.length)] ?? POLAROID_FRAMES[0];
+  if (picked) {
+    selectPolaroidFrame(picked.id);
+  }
+}
+
+function populateCaptionChips(): void {
+  const container = document.getElementById("caption-chips");
+  const input = document.getElementById("polaroid-caption-input");
+  if (!container || !(input instanceof HTMLInputElement)) return;
+
+  container.innerHTML = "";
+  CAPTION_SUGGESTIONS.forEach((suggestion) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "preset-chip";
+    btn.textContent = suggestion;
+    btn.addEventListener("click", () => {
+      input.value = suggestion;
+      state.polaroidCaption = suggestion;
+      updateLiveCaptionElements();
+    });
+    container.appendChild(btn);
+  });
+}
+
+function syncPhotoEditorUi(): void {
+  const dropzone = document.getElementById("photo-upload-empty");
+  const editorPanel = document.getElementById("photo-editor-panel");
+  const fileNameEl = document.getElementById("photo-file-name");
+
+  if (state.userPhoto) {
+    dropzone?.classList.add("hidden");
+    editorPanel?.classList.remove("hidden");
+    if (fileNameEl) fileNameEl.textContent = state.userPhoto.fileName;
+    renderCropStagePreview();
+    renderPolaroidFrameGrid();
+    updateLiveCropElements();
+  } else {
+    dropzone?.classList.remove("hidden");
+    editorPanel?.classList.add("hidden");
+    if (fileNameEl) fileNameEl.textContent = "";
+    renderCropStagePreview();
+    renderPolaroidFrameGrid();
+  }
+}
+
+function setCoverMode(mode: CoverMode): void {
+  state.coverMode = mode;
+  document.querySelectorAll<HTMLElement>(".cover-mode-option").forEach((btn) => {
+    const selected = btn.dataset.coverMode === mode;
+    btn.classList.toggle("is-selected", selected);
+    btn.setAttribute("aria-pressed", String(selected));
+  });
+
+  document.getElementById("artwork-cover-panel")?.classList.toggle("hidden", mode !== "artwork");
+  document.getElementById("photo-cover-panel")?.classList.toggle("hidden", mode !== "photo");
+
+  const stageShuffleBtn = document.getElementById("stage-shuffle-btn");
+  if (stageShuffleBtn) {
+    const svg = stageShuffleBtn.querySelector("svg")?.outerHTML ?? "";
+    stageShuffleBtn.innerHTML = `${svg}${mode === "photo" ? " Shuffle Frame" : " Shuffle Art"}`;
+  }
+
+  if (state.hasGenerated) {
+    renderStageCard();
+    updateReadySummary();
+  }
+}
+
+async function handleSelectedPhotoFile(file: File): Promise<void> {
+  const fileInput = document.getElementById("photo-file-input");
+  setPhotoUploadError(null);
+
+  try {
+    const processed = await processUploadedPhotoFile(file);
+    revokeProcessedPhoto(state.userPhoto);
+    state.userPhoto = processed;
+    state.photoCrop = createDefaultCrop();
+    if (state.coverMode !== "photo") {
+      setCoverMode("photo");
+    }
+    syncPhotoEditorUi();
+    if (state.hasGenerated) {
+      renderStageCard();
+      updateReadySummary();
+    }
+    showToast("Photo added to your Polaroid frame!");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Could not load that photo.";
+    setPhotoUploadError(msg);
+    showToast(msg);
+  } finally {
+    if (fileInput instanceof HTMLInputElement) {
+      fileInput.value = "";
+    }
+  }
+}
+
+function removeUserPhoto(): void {
+  revokeProcessedPhoto(state.userPhoto);
+  state.userPhoto = null;
+  state.photoCrop = createDefaultCrop();
+  setPhotoUploadError(null);
+  const fileInput = document.getElementById("photo-file-input");
+  if (fileInput instanceof HTMLInputElement) fileInput.value = "";
+  syncPhotoEditorUi();
+  if (state.hasGenerated) {
+    renderStageCard();
+    updateReadySummary();
+  }
+}
+
+function validateStep2BeforeGenerate(): boolean {
+  if (state.coverMode === "photo" && !state.userPhoto) {
+    const msg = "Please upload a photo or switch back to Christmas Artwork.";
+    setPhotoUploadError(msg);
+    showToast(msg);
+    setStep(2);
+    document.getElementById("photo-upload-empty")?.focus();
+    return false;
+  }
+  return true;
+}
+
 function updateReadySummary() {
   const summary = document.getElementById("ready-summary");
   if (!summary) return;
   const formatName = state.cardType === "horizontal-card" ? "Horizontal Postcard" : "3D Flip Card";
+  if (state.coverMode === "photo") {
+    const frameName = getPolaroidFrame(state.polaroidFrame).name;
+    summary.textContent = `${formatName} for ${state.receiverName} • ${frameName} Photo Frame`;
+    return;
+  }
   const artTitle = cardDesignMeta[state.imageIndex]?.title || "Holiday Artwork";
   summary.textContent = `${formatName} for ${state.receiverName} • ${artTitle}`;
 }
@@ -654,13 +1158,16 @@ function generateCard(): void {
     setStep(1);
     return;
   }
+  if (!validateStep2BeforeGenerate()) {
+    return;
+  }
   state.hasGenerated = true;
   renderStageCard();
   updateReadySummary();
   setStep(3);
 
   if (window.innerWidth <= 960) {
-    document.querySelector(".stage-wrapper")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    smoothScrollToElement(document.querySelector<HTMLElement>(".stage-wrapper"), { block: "center" });
   }
 }
 
@@ -721,6 +1228,9 @@ function openEmailModal(): void {
     setStep(1);
     return;
   }
+  if (!validateStep2BeforeGenerate()) {
+    return;
+  }
   if (!state.hasGenerated) generateCard();
 
   const modal = requiredElement<HTMLElement>("email-modal");
@@ -747,10 +1257,14 @@ function closeEmailModal(): void {
   requiredElement<HTMLElement>("email-modal").classList.add("hidden");
 }
 
-function handleSendEmailSubmit(event: SubmitEvent): void {
+async function handleSendEmailSubmit(event: SubmitEvent): Promise<void> {
   event.preventDefault();
   if (!currentUser) {
     showToast("Please sign in with Google first.");
+    return;
+  }
+  if (!validateStep2BeforeGenerate()) {
+    closeEmailModal();
     return;
   }
 
@@ -772,6 +1286,25 @@ function handleSendEmailSubmit(event: SubmitEvent): void {
     return;
   }
 
+  let customCoverDataUrl: string | undefined;
+  if (state.coverMode === "photo" && state.userPhoto) {
+    try {
+      if (document.fonts?.ready) {
+        await document.fonts.ready;
+      }
+      customCoverDataUrl = renderPolaroidCoverDataUrl(
+        state.userPhoto.image,
+        state.userPhoto.naturalWidth,
+        state.userPhoto.naturalHeight,
+        getPolaroidConfig(state)
+      );
+    } catch (err) {
+      feedback.className = "email-feedback is-error";
+      feedback.textContent = err instanceof Error ? err.message : "Could not prepare your Polaroid photo cover.";
+      return;
+    }
+  }
+
   pendingSendRequest = {
     toEmail,
     replyTo,
@@ -781,7 +1314,8 @@ function handleSendEmailSubmit(event: SubmitEvent): void {
     message: state.message,
     cardType: state.cardType,
     theme: state.theme,
-    imagePath: getCardImageSrc(state.imageIndex),
+    imagePath: customCoverDataUrl ? "" : getCardImageSrc(state.imageIndex),
+    ...(customCoverDataUrl ? { customCoverDataUrl } : {}),
     shareUrl: buildShareUrl(state)
   };
 
@@ -886,11 +1420,15 @@ function initReceiverModeIfPresent(): boolean {
 
     if (decoded.cardType === "flip-card") {
       flipBtn?.classList.remove("hidden");
-      flipBtn?.addEventListener("click", () => {
-        stage.querySelector(".card-container")?.classList.toggle("is-flipped");
-      });
     }
+    smoothScrollToElement(revealed, { block: "center" });
   });
+
+  if (flipBtn) {
+    flipBtn.addEventListener("click", () => {
+      triggerCardFlip(stage);
+    });
+  }
 
   document.getElementById("receiver-download-btn")?.addEventListener("click", () => {
     downloadCardPng(decoded);
@@ -903,10 +1441,13 @@ function initReceiverModeIfPresent(): boolean {
     isReceiverMode = false;
     receiverView?.classList.add("hidden");
     renderAuthView();
-    document.getElementById("studio-root")?.scrollIntoView({ behavior: "smooth" });
+    const target =
+      document.getElementById(currentUser ? "studio" : "auth-gate") ??
+      document.getElementById("studio-root");
+    smoothScrollToElement(target, { block: "start", offsetPx: 20 });
   });
 
-  receiverView?.scrollIntoView({ behavior: "smooth" });
+  smoothScrollToElement(receiverView, { block: "start", offsetPx: 16 });
   return true;
 }
 
@@ -968,17 +1509,35 @@ function resetAll(): void {
   state.cardType = "flip-card";
   state.theme = "classic";
   state.hasGenerated = false;
+  state.polaroidFrame = "classic-polaroid";
+  state.polaroidCaption = "";
+  state.frameCategory = "all";
+  state.photoCrop = createDefaultCrop();
+  revokeProcessedPhoto(state.userPhoto);
+  state.userPhoto = null;
 
   requiredElement<HTMLInputElement>("sender-name").value = "";
   requiredElement<HTMLInputElement>("receiver-name").value = "";
   requiredElement<HTMLTextAreaElement>("card-message").value = "";
   requiredElement<HTMLElement>("char-count").textContent = "0 / 260";
 
+  const captionInput = document.getElementById("polaroid-caption-input");
+  if (captionInput instanceof HTMLInputElement) captionInput.value = "";
+  const fileInput = document.getElementById("photo-file-input");
+  if (fileInput instanceof HTMLInputElement) fileInput.value = "";
+  setPhotoUploadError(null);
+
+  document.querySelectorAll<HTMLElement>(".frame-cat-pill").forEach((pill) => {
+    pill.classList.toggle("is-active", pill.dataset.frameCat === "all");
+  });
   document.querySelectorAll<HTMLElement>(".format-option").forEach((el) => {
     el.classList.toggle("is-selected", el.dataset.format === "flip-card");
   });
+
   populateThemes();
   shuffleArtwork();
+  syncPhotoEditorUi();
+  setCoverMode("artwork");
 
   const stage = requiredElement<HTMLElement>("card-stage");
   stage.innerHTML = `
@@ -998,7 +1557,7 @@ function resetAll(): void {
   `;
   requiredElement<HTMLElement>("stage-toolbar")?.classList.add("hidden");
   setStep(1);
-  document.getElementById("studio")?.scrollIntoView({ behavior: "smooth" });
+  smoothScrollToElement(document.getElementById("studio"), { block: "start", offsetPx: 20 });
   showToast("Ready for a brand new card!");
 }
 
@@ -1009,8 +1568,23 @@ function init(): void {
   populatePresets();
   populateThemes();
   populateArtworkGrid();
+  populateCaptionChips();
+  syncPhotoEditorUi();
+  setCoverMode("artwork");
   initSnowfall();
   initAuthControls();
+
+  // Smooth gliding scroll for all in-page anchor buttons/links
+  document.querySelectorAll<HTMLAnchorElement>('a[href^="#"]').forEach((anchor) => {
+    anchor.addEventListener("click", (event: MouseEvent) => {
+      const hash = anchor.getAttribute("href");
+      if (!hash || hash === "#") return;
+      const targetEl = document.getElementById(hash.slice(1));
+      if (!targetEl) return;
+      event.preventDefault();
+      smoothScrollToElement(targetEl, { block: "start", offsetPx: 20 });
+    });
+  });
 
   const senderEl = requiredElement<HTMLInputElement>("sender-name");
   const receiverEl = requiredElement<HTMLInputElement>("receiver-name");
@@ -1034,25 +1608,47 @@ function init(): void {
     });
   });
 
+  const glideBuilderIntoViewIfNeeded = (): void => {
+    const builder = document.querySelector<HTMLElement>(".builder-card");
+    if (!builder) return;
+    const top = builder.getBoundingClientRect().top;
+    if (top < 12 || top > window.innerHeight * 0.55) {
+      smoothScrollToElement(builder, { block: "start", offsetPx: 18 });
+    }
+  };
+
   // Stepper pills
   document.querySelectorAll<HTMLElement>(".step-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
       const target = Number(pill.dataset.step);
       if (target >= 2 && !validateStep1()) return;
-      if (target === 3 && !state.hasGenerated) {
-        generateCard();
-        return;
+      if (target === 3) {
+        if (!validateStep2BeforeGenerate()) return;
+        if (!state.hasGenerated) {
+          generateCard();
+          return;
+        }
       }
       setStep(target);
+      glideBuilderIntoViewIfNeeded();
     });
   });
 
   document.getElementById("to-step-2")?.addEventListener("click", () => {
-    if (validateStep1()) setStep(2);
+    if (validateStep1()) {
+      setStep(2);
+      glideBuilderIntoViewIfNeeded();
+    }
   });
 
-  document.getElementById("back-to-1")?.addEventListener("click", () => setStep(1));
-  document.getElementById("back-to-2")?.addEventListener("click", () => setStep(2));
+  document.getElementById("back-to-1")?.addEventListener("click", () => {
+    setStep(1);
+    glideBuilderIntoViewIfNeeded();
+  });
+  document.getElementById("back-to-2")?.addEventListener("click", () => {
+    setStep(2);
+    glideBuilderIntoViewIfNeeded();
+  });
   document.getElementById("generate-card-btn")?.addEventListener("click", generateCard);
 
   // Format selector
@@ -1069,25 +1665,161 @@ function init(): void {
     });
   });
 
+  // Cover mode toggle (Artwork vs My Photo Polaroid)
+  document.querySelectorAll<HTMLElement>(".cover-mode-option").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode: CoverMode = btn.dataset.coverMode === "photo" ? "photo" : "artwork";
+      setCoverMode(mode);
+    });
+  });
+
+  // Photo upload, drag/drop, replace, remove
+  const photoInput = document.getElementById("photo-file-input");
+  const photoDropzone = document.getElementById("photo-upload-empty");
+  if (photoInput instanceof HTMLInputElement) {
+    photoInput.addEventListener("change", () => {
+      const file = photoInput.files?.[0];
+      if (file) {
+        void handleSelectedPhotoFile(file);
+      }
+    });
+
+    photoDropzone?.addEventListener("click", () => photoInput.click());
+    photoDropzone?.addEventListener("keydown", (event: KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        photoInput.click();
+      }
+    });
+    photoDropzone?.addEventListener("dragover", (event: DragEvent) => {
+      event.preventDefault();
+      photoDropzone.classList.add("is-dragover");
+    });
+    photoDropzone?.addEventListener("dragleave", () => {
+      photoDropzone.classList.remove("is-dragover");
+    });
+    photoDropzone?.addEventListener("drop", (event: DragEvent) => {
+      event.preventDefault();
+      photoDropzone.classList.remove("is-dragover");
+      const file = event.dataTransfer?.files?.[0];
+      if (file) {
+        void handleSelectedPhotoFile(file);
+      }
+    });
+
+    document.getElementById("replace-photo-btn")?.addEventListener("click", () => photoInput.click());
+  }
+  document.getElementById("remove-photo-btn")?.addEventListener("click", removeUserPhoto);
+
+  // Crop & Zoom controls
+  const cropStage = document.getElementById("photo-crop-stage");
+  if (cropStage) {
+    attachCropDragInteraction(
+      cropStage,
+      () => state.photoCrop,
+      (nextCrop) => {
+        state.photoCrop = nextCrop;
+        updateLiveCropElements();
+      }
+    );
+  }
+
+  const zoomInput = document.getElementById("crop-zoom-input");
+  if (zoomInput instanceof HTMLInputElement) {
+    zoomInput.addEventListener("input", () => {
+      state.photoCrop = { ...state.photoCrop, zoom: Number(zoomInput.value) || 1 };
+      updateLiveCropElements();
+    });
+  }
+  document.getElementById("crop-zoom-in")?.addEventListener("click", () => {
+    state.photoCrop = {
+      ...state.photoCrop,
+      zoom: Math.min(2.6, Number((state.photoCrop.zoom + 0.15).toFixed(2)))
+    };
+    updateLiveCropElements();
+  });
+  document.getElementById("crop-zoom-out")?.addEventListener("click", () => {
+    state.photoCrop = {
+      ...state.photoCrop,
+      zoom: Math.max(1, Number((state.photoCrop.zoom - 0.15).toFixed(2)))
+    };
+    updateLiveCropElements();
+  });
+
+  const panXInput = document.getElementById("crop-pan-x-input");
+  if (panXInput instanceof HTMLInputElement) {
+    panXInput.addEventListener("input", () => {
+      state.photoCrop = { ...state.photoCrop, panX: Number(panXInput.value) || 0 };
+      updateLiveCropElements();
+    });
+  }
+  const panYInput = document.getElementById("crop-pan-y-input");
+  if (panYInput instanceof HTMLInputElement) {
+    panYInput.addEventListener("input", () => {
+      state.photoCrop = { ...state.photoCrop, panY: Number(panYInput.value) || 0 };
+      updateLiveCropElements();
+    });
+  }
+  document.getElementById("reset-crop-btn")?.addEventListener("click", () => {
+    state.photoCrop = createDefaultCrop();
+    updateLiveCropElements();
+  });
+
+  // Caption input & clear
+  const captionInput = document.getElementById("polaroid-caption-input");
+  if (captionInput instanceof HTMLInputElement) {
+    captionInput.addEventListener("input", () => {
+      state.polaroidCaption = captionInput.value.slice(0, 42);
+      updateLiveCaptionElements();
+    });
+  }
+  document.getElementById("clear-caption-btn")?.addEventListener("click", () => {
+    if (captionInput instanceof HTMLInputElement) captionInput.value = "";
+    state.polaroidCaption = "";
+    updateLiveCaptionElements();
+  });
+
+  // Polaroid Frame Category Tabs & Shuffle
+  document.querySelectorAll<HTMLElement>(".frame-cat-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      const cat = pill.dataset.frameCat;
+      state.frameCategory =
+        cat === "festive" || cat === "cute" || cat === "nostalgic" ? cat : "all";
+      document.querySelectorAll<HTMLElement>(".frame-cat-pill").forEach((el) => {
+        el.classList.toggle("is-active", el === pill);
+      });
+      renderPolaroidFrameGrid();
+    });
+  });
+
+  document.getElementById("shuffle-frame-btn")?.addEventListener("click", shufflePolaroidFrame);
   document.getElementById("shuffle-art-btn")?.addEventListener("click", shuffleArtwork);
   document.getElementById("stage-shuffle-btn")?.addEventListener("click", () => {
-    shuffleArtwork();
+    if (state.coverMode === "photo") {
+      shufflePolaroidFrame();
+    } else {
+      shuffleArtwork();
+    }
     updateReadySummary();
   });
 
   document.getElementById("flip-toggle-btn")?.addEventListener("click", () => {
-    document.querySelector("#card-stage .card-container")?.classList.toggle("is-flipped");
+    triggerCardFlip(document.getElementById("card-stage"));
   });
 
   document.getElementById("download-card-btn")?.addEventListener("click", () => {
-    downloadCardPng(state);
+    void downloadCardPng(state);
   });
 
   document.getElementById("copy-link-btn")?.addEventListener("click", async () => {
     const shareUrl = buildShareUrl(state);
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showToast("Card link copied to clipboard!");
+      if (state.coverMode === "photo") {
+        showToast("Card link copied! Personal photos are embedded in emailed cards & PNG downloads.");
+      } else {
+        showToast("Card link copied to clipboard!");
+      }
     } catch {
       window.prompt("Copy your card link:", shareUrl);
     }
@@ -1109,7 +1841,9 @@ function init(): void {
   ["email-to", "email-reply-to", "email-subject"].forEach((id) => {
     document.getElementById(id)?.addEventListener("input", hideSendConfirmation);
   });
-  document.getElementById("send-email-form")?.addEventListener("submit", handleSendEmailSubmit);
+  document.getElementById("send-email-form")?.addEventListener("submit", (event) => {
+    void handleSendEmailSubmit(event);
+  });
   document.getElementById("cancel-send-email-btn")?.addEventListener("click", hideSendConfirmation);
   document.getElementById("confirm-send-email-btn")?.addEventListener("click", () => {
     void executeConfirmedEmailSend();

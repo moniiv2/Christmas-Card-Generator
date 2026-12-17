@@ -10,6 +10,7 @@ export interface SendCardRequest {
   cardType?: unknown;
   theme?: unknown;
   imagePath?: unknown;
+  customCoverDataUrl?: unknown;
   shareUrl?: unknown;
 }
 

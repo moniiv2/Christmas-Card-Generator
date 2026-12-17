@@ -41,7 +41,7 @@ type SmtpConfig = {
   from?: string;
 };
 
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "3mb" }));
 app.use("/CCG images", express.static(path.join(__dirname, "CCG images")));
 
 function getResendConfig(): { apiKey: string; from: string } | null {
@@ -137,6 +137,45 @@ function getImageMimeType(filePath: string): string {
   if (ext === ".webp") return "image/webp";
   if (ext === ".gif") return "image/gif";
   return "image/jpeg";
+}
+
+interface ValidatedCoverImage {
+  buffer: Buffer;
+  base64: string;
+  mimeType: "image/png" | "image/jpeg";
+  ext: "png" | "jpg";
+}
+
+const MAX_CUSTOM_COVER_BYTES = 2 * 1024 * 1024;
+
+function parseValidatedCustomCoverDataUrl(value: unknown): ValidatedCoverImage | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const match = trimmed.match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return null;
+
+  const subtype = match[1];
+  const base64Data = match[2];
+  if (!subtype || !base64Data) return null;
+
+  const buffer = Buffer.from(base64Data, "base64");
+  if (buffer.length < 8 || buffer.length > MAX_CUSTOM_COVER_BYTES) {
+    return null;
+  }
+
+  if (subtype === "png") {
+    const isPng =
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47;
+    if (!isPng) return null;
+    return { buffer, base64: buffer.toString("base64"), mimeType: "image/png", ext: "png" };
+  }
+
+  const isJpeg = buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  if (!isJpeg) return null;
+  return { buffer, base64: buffer.toString("base64"), mimeType: "image/jpeg", ext: "jpg" };
 }
 
 function getEmailThemePalette(themeId: string): EmailThemePalette {
@@ -236,8 +275,8 @@ function buildCardEmailHtml({
         border-radius: 20px;
         -webkit-transform-style: preserve-3d;
         transform-style: preserve-3d;
-        -webkit-transition: -webkit-transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
-        transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+        -webkit-transition: -webkit-transform 800ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: transform 800ms cubic-bezier(0.22, 1, 0.36, 1);
         box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
       }
       .ccg-flip-input:checked + .ccg-flip-scene .ccg-flip-card {
@@ -434,7 +473,23 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
       return;
     }
 
-    const resolvedImg = resolveCardImage(body.imagePath);
+    let customCover: ValidatedCoverImage | null = null;
+    if (body.customCoverDataUrl !== undefined) {
+      if (typeof body.customCoverDataUrl !== "string") {
+        res.status(400).json({ ok: false, error: "Invalid Polaroid cover image payload." });
+        return;
+      }
+      if (body.customCoverDataUrl.trim() !== "") {
+        customCover = parseValidatedCustomCoverDataUrl(body.customCoverDataUrl);
+        if (!customCover) {
+          res.status(400).json({ ok: false, error: "Uploaded Polaroid cover image must be a valid PNG or JPEG under 2 MB." });
+          return;
+        }
+      }
+    }
+
+    const resolvedImg = customCover ? null : resolveCardImage(body.imagePath);
+    const hasAttachment = customCover !== null || resolvedImg !== null;
     const emailSubject = subject || `Merry Christmas, ${sanitizeHeaderText(receiverName)}! A card from ${senderName}`;
     const textBody = `Merry Christmas, ${receiverName}!\n\n${message}\n\nWith love,\n${senderName}\n\nCreate Your Card: ${CREATE_CARD_URL}`;
     const html = buildCardEmailHtml({
@@ -442,7 +497,7 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
       receiverName,
       message,
       theme,
-      hasAttachment: resolvedImg !== null
+      hasAttachment
     });
 
     const displayFromName = senderName.replace(/["\\]/g, "");
@@ -452,16 +507,25 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
       const fromAddress = resend.from.includes("<")
         ? resend.from
         : `"${displayFromName} via Holiday Card Studio" <${resend.from}>`;
-      const resendAttachments = resolvedImg
+      const resendAttachments = customCover
         ? [
             {
-              filename: path.basename(resolvedImg),
-              content: fs.readFileSync(resolvedImg).toString("base64"),
-              content_type: getImageMimeType(resolvedImg),
+              filename: `polaroid-card.${customCover.ext}`,
+              content: customCover.base64,
+              content_type: customCover.mimeType,
               content_id: "card-artwork"
             }
           ]
-        : [];
+        : resolvedImg
+          ? [
+              {
+                filename: path.basename(resolvedImg),
+                content: fs.readFileSync(resolvedImg).toString("base64"),
+                content_type: getImageMimeType(resolvedImg),
+                content_id: "card-artwork"
+              }
+            ]
+          : [];
 
       const resendRes = await fetch(RESEND_API_ENDPOINT, {
         method: "POST",
@@ -522,9 +586,18 @@ app.post("/api/send-card", async (req: SendCardHttpRequest, res: Response<SendCa
       fromAddress = `"${displayFromName} via Holiday Card Studio" <${testAccount.user}>`;
     }
 
-    const attachments = resolvedImg
-      ? [{ filename: path.basename(resolvedImg), path: resolvedImg, cid: "card-artwork" }]
-      : [];
+    const attachments = customCover
+      ? [
+          {
+            filename: `polaroid-card.${customCover.ext}`,
+            content: customCover.buffer,
+            contentType: customCover.mimeType,
+            cid: "card-artwork"
+          }
+        ]
+      : resolvedImg
+        ? [{ filename: path.basename(resolvedImg), path: resolvedImg, cid: "card-artwork" }]
+        : [];
 
     const info = await transporter.sendMail({
       from: fromAddress,
